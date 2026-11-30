@@ -1,0 +1,245 @@
+#include "PluginProcessor.h"
+#include "PluginEditor.h"
+#include "Parameters.h"
+#include "Eras.h"
+
+using namespace cb;
+
+VocalEraProcessor::VocalEraProcessor()
+    : AudioProcessor (BusesProperties()
+                          .withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                          .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
+      apvts (*this, nullptr, "CuzziVocalEra", createParameterLayout())
+{
+    auto get = [this] (const char* id)
+    {
+        auto* p = apvts.getRawParameterValue (id);
+        jassert (p != nullptr);
+        return p;
+    };
+    raw.inTrim = get (pid::inTrim); raw.mic = get (pid::mic); raw.bypass = get (pid::bypass);
+    raw.mix = get (pid::mix); raw.output = get (pid::output);
+    raw.drive = get (pid::drive); raw.smooth = get (pid::smooth); raw.tame = get (pid::tame);
+    raw.smoothRes = get (pid::smoothRes); raw.warmth = get (pid::warmth); raw.presence = get (pid::presence);
+    raw.air = get (pid::air); raw.echo = get (pid::echo); raw.space = get (pid::space); raw.width = get (pid::width);
+    raw.micProx = get (pid::micProx); raw.micColor = get (pid::micColor);
+    raw.deessFreq = get (pid::deessFreq); raw.deessRange = get (pid::deessRange);
+    raw.resDepth = get (pid::resDepth); raw.resSpeed = get (pid::resSpeed); raw.resSharp = get (pid::resSharp);
+    raw.compMode = get (pid::compMode); raw.compThresh = get (pid::compThresh); raw.compRatio = get (pid::compRatio);
+    raw.compAttack = get (pid::compAttack); raw.compRelease = get (pid::compRelease);
+    raw.satMode = get (pid::satMode); raw.satMaxDrive = get (pid::satMaxDrive); raw.satBias = get (pid::satBias);
+    raw.hpf = get (pid::hpf); raw.warmFreq = get (pid::warmFreq); raw.presFreq = get (pid::presFreq); raw.airFreq = get (pid::airFreq);
+    raw.eq1Freq = get (pid::eq1Freq); raw.eq1Gain = get (pid::eq1Gain);
+    raw.eq2Freq = get (pid::eq2Freq); raw.eq2Gain = get (pid::eq2Gain); raw.eq2Q = get (pid::eq2Q);
+    raw.eq3Freq = get (pid::eq3Freq); raw.eq3Gain = get (pid::eq3Gain); raw.eq3Q = get (pid::eq3Q);
+    raw.eq4Freq = get (pid::eq4Freq); raw.eq4Gain = get (pid::eq4Gain);
+    raw.echoSync = get (pid::echoSync); raw.echoNote = get (pid::echoNote); raw.echoTime = get (pid::echoTime);
+    raw.echoFeedback = get (pid::echoFeedback); raw.echoLowCut = get (pid::echoLowCut); raw.echoHighCut = get (pid::echoHighCut);
+    raw.echoWow = get (pid::echoWow); raw.echoDuck = get (pid::echoDuck);
+    raw.spaceType = get (pid::spaceType); raw.spaceDecay = get (pid::spaceDecay); raw.spacePreDelay = get (pid::spacePreDelay);
+    raw.spaceDamp = get (pid::spaceDamp); raw.spaceDuck = get (pid::spaceDuck);
+    raw.dblDelay = get (pid::dblDelay); raw.dblDetune = get (pid::dblDetune);
+
+    bypassParam = apvts.getParameter (pid::bypass);
+
+    // open on the 90s R&B era so the first sound is a finished chain
+    applyEra (apvts, currentEra.load());
+    apvts.state.setProperty ("era", currentEra.load(), nullptr);
+}
+
+bool VocalEraProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
+{
+    const auto in = layouts.getMainInputChannelSet();
+    const auto out = layouts.getMainOutputChannelSet();
+    if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
+        return false;
+    return in == out;
+}
+
+void VocalEraProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    const int numCh = juce::jlimit (1, 2, getTotalNumOutputChannels());
+    const int maxBlock = juce::jmax (32, samplesPerBlock);
+    chain.prepare (sampleRate, maxBlock, numCh);
+    setLatencySamples (chain.getLatencySamples());
+
+    bypassDelay.setSize (2, chain.getLatencySamples() + 1, false, true, false);
+    bypassDelay.clear();
+    bypassWritePos = 0;
+    updateParams();
+}
+
+void VocalEraProcessor::reset()
+{
+    chain.reset();
+    bypassDelay.clear();
+    bypassWritePos = 0;
+}
+
+void VocalEraProcessor::updateParams() noexcept
+{
+    auto& p = params;
+    p.inTrimDb = getP (raw.inTrim);
+    p.mic = juce::roundToInt (getP (raw.mic));
+    p.micProx = getP (raw.micProx) * 0.01f;
+    p.micColor = getP (raw.micColor) * 0.01f;
+    p.tame = getP (raw.tame) * 0.01f;
+    p.deessFreq = getP (raw.deessFreq);
+    p.deessRange = getP (raw.deessRange);
+    p.smoothRes = getP (raw.smoothRes) * 0.01f;
+    p.resDepth = getP (raw.resDepth);
+    p.resSpeed = getP (raw.resSpeed) * 0.01f;
+    p.resSharp = getP (raw.resSharp) * 0.01f;
+    p.smooth = getP (raw.smooth) * 0.01f;
+    p.compFet = getP (raw.compMode) > 0.5f;
+    p.compThresh = getP (raw.compThresh);
+    p.compRatio = getP (raw.compRatio);
+    p.compAttack = getP (raw.compAttack);
+    p.compRelease = getP (raw.compRelease);
+    p.drive = getP (raw.drive) * 0.01f;
+    p.satMode = juce::roundToInt (getP (raw.satMode));
+    p.satMaxDrive = getP (raw.satMaxDrive);
+    p.satBias = getP (raw.satBias) * 0.01f;
+
+    auto& t = p.tone;
+    t.hpfHz = getP (raw.hpf);
+    t.warmth = getP (raw.warmth) * 0.01f;
+    t.presence = getP (raw.presence) * 0.01f;
+    t.air = getP (raw.air) * 0.01f;
+    t.warmHz = getP (raw.warmFreq); t.presHz = getP (raw.presFreq); t.airHz = getP (raw.airFreq);
+    t.eq1Hz = getP (raw.eq1Freq); t.eq1Db = getP (raw.eq1Gain);
+    t.eq2Hz = getP (raw.eq2Freq); t.eq2Db = getP (raw.eq2Gain); t.eq2Q = getP (raw.eq2Q);
+    t.eq3Hz = getP (raw.eq3Freq); t.eq3Db = getP (raw.eq3Gain); t.eq3Q = getP (raw.eq3Q);
+    t.eq4Hz = getP (raw.eq4Freq); t.eq4Db = getP (raw.eq4Gain);
+
+    p.echo = getP (raw.echo) * 0.01f;
+    p.echoFeedback = getP (raw.echoFeedback) * 0.01f;
+    p.echoLowCut = getP (raw.echoLowCut);
+    p.echoHighCut = getP (raw.echoHighCut);
+    p.echoWow = getP (raw.echoWow) * 0.01f;
+    p.echoDuck = getP (raw.echoDuck) * 0.01f;
+
+    // tempo sync
+    float bpm = 120.0f;
+    bool hasTempo = false;
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+            if (auto b = pos->getBpm())
+                if (*b > 20.0 && *b < 400.0) { bpm = (float) *b; hasTempo = true; }
+    meters.bpm.store (bpm);
+    meters.hostHasTempo.store (hasTempo);
+    if (getP (raw.echoSync) > 0.5f)
+        p.echoMs = juce::jlimit (20.0f, 2000.0f, 60000.0f / bpm * echoNoteBeats (juce::roundToInt (getP (raw.echoNote))));
+    else
+        p.echoMs = getP (raw.echoTime);
+    meters.echoMs.store (p.echoMs);
+
+    p.space = getP (raw.space) * 0.01f;
+    p.spaceType = juce::roundToInt (getP (raw.spaceType));
+    p.spaceDecay = getP (raw.spaceDecay);
+    p.spacePreDelay = getP (raw.spacePreDelay);
+    p.spaceDamp = getP (raw.spaceDamp) * 0.01f;
+    p.spaceDuck = getP (raw.spaceDuck) * 0.01f;
+
+    p.width = getP (raw.width) * 0.01f;
+    p.dblDelay = getP (raw.dblDelay);
+    p.dblDetune = getP (raw.dblDetune);
+    p.mix = getP (raw.mix) * 0.01f;
+    p.outputDb = getP (raw.output);
+    p.bypass = getP (raw.bypass) > 0.5f;
+}
+
+void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int numIn = getTotalNumInputChannels();
+    const int numOut = getTotalNumOutputChannels();
+    for (int c = numIn; c < numOut; ++c)
+        buffer.clear (c, 0, buffer.getNumSamples());
+
+    updateParams();
+
+    const int nc = juce::jlimit (1, 2, juce::jmin (buffer.getNumChannels(), numOut));
+    const int total = buffer.getNumSamples();
+    auto* const* ch = buffer.getArrayOfWritePointers();
+
+    ChainMeters m;
+    const int maxBlock = chain.getMaxBlockSize();
+    for (int start = 0; start < total; start += maxBlock)
+    {
+        const int len = juce::jmin (maxBlock, total - start);
+        float* sub[2] = { ch[0] + start, nc > 1 ? ch[1] + start : nullptr };
+        chain.process (sub, nc, len, params, m);
+    }
+
+    // simple peak-hold style meters (GUI decays them)
+    auto hold = [] (std::atomic<float>& a, float v) { if (v > a.load()) a.store (v); };
+    hold (meters.inPeak, m.inPeak);
+    hold (meters.outPeak, m.outPeak);
+    hold (meters.compGrDb, m.compGrDb);
+    hold (meters.deessGrDb, m.deessGrDb);
+    hold (meters.resCutDb, m.resCutDb);
+}
+
+void VocalEraProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    // host bypass: pass audio through delayed by our latency so timing stays put
+    const int latency = getLatencySamples();
+    const int nc = juce::jmin (buffer.getNumChannels(), 2);
+    const int size = bypassDelay.getNumSamples();
+    if (latency <= 0 || size < latency + 1) return;
+    int wp = bypassWritePos;
+    for (int i = 0; i < buffer.getNumSamples(); ++i)
+    {
+        for (int c = 0; c < nc; ++c)
+        {
+            auto* d = bypassDelay.getWritePointer (c);
+            const float in = buffer.getSample (c, i);
+            const int rp = (wp + size - latency) % size;
+            d[wp] = in;
+            buffer.setSample (c, i, d[rp]);
+        }
+        wp = (wp + 1) % size;
+    }
+    bypassWritePos = wp;
+}
+
+void VocalEraProcessor::loadEra (int index)
+{
+    index = juce::jlimit (0, getNumEras() - 1, index);
+    currentEra.store (index);
+    applyEra (apvts, index);
+    apvts.state.setProperty ("era", index, nullptr);
+}
+
+void VocalEraProcessor::getStateInformation (juce::MemoryBlock& destData)
+{
+    auto state = apvts.copyState();
+    state.setProperty ("era", currentEra.load(), nullptr);
+    state.setProperty ("version", CUZZI_VERSION_STRING, nullptr);
+    if (auto xml = state.createXml())
+        copyXmlToBinary (*xml, destData);
+}
+
+void VocalEraProcessor::setStateInformation (const void* data, int sizeInBytes)
+{
+    if (auto xml = getXmlFromBinary (data, sizeInBytes))
+        if (xml->hasTagName (apvts.state.getType()))
+        {
+            auto tree = juce::ValueTree::fromXml (*xml);
+            apvts.replaceState (tree);
+            currentEra.store (juce::jlimit (0, getNumEras() - 1, (int) tree.getProperty ("era", 2)));
+        }
+}
+
+juce::AudioProcessorEditor* VocalEraProcessor::createEditor()
+{
+    return new VocalEraEditor (*this);
+}
+
+#if ! CUZZI_SNAPSHOT_BUILD
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+    return new VocalEraProcessor();
+}
+#endif
