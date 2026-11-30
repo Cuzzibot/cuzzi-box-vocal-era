@@ -79,7 +79,7 @@ private:
             *eq1Freq, *eq1Gain, *eq2Freq, *eq2Gain, *eq2Q, *eq3Freq, *eq3Gain, *eq3Q, *eq4Freq, *eq4Gain,
             *echoSync, *echoNote, *echoTime, *echoFeedback, *echoLowCut, *echoHighCut, *echoWow, *echoDuck,
             *spaceType, *spaceDecay, *spacePreDelay, *spaceDamp, *spaceDuck,
-            *dblDelay, *dblDetune;
+            *dblDelay, *dblDetune, *widthMode, *widthLowCut;
     } raw {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalEraProcessor)

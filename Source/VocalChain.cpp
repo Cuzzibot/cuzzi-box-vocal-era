@@ -20,7 +20,7 @@ void VocalChain::prepare (double sampleRate, int maxBlockSize, int numChannels)
     space.prepare (sr);
     width.prepare (sr);
 
-    latency = pitch.getLatencySamples() + sat.getLatencySamples();
+    latency = pitch.getLatencySamples() + sat.getLatencySamples() + width.getLatencySamples();
 
     for (auto& d : dryLine) d.resize (latency + 8);
     dryBuf.setSize (2, maxBlock, false, true, false);
@@ -121,7 +121,7 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
                    p.space, p.spaceType, p.spaceDecay, p.spacePreDelay, p.spaceDamp, p.spaceDuck);
 
     // 11) Width (doubler + widener)
-    width.process (ch, nc, n, p.width, p.dblDelay, p.dblDetune);
+    width.process (ch, nc, n, p.width, p.widthMode, p.dblDelay, p.dblDetune, p.widthLowCut);
 
     // 12) Mix, Output, Bypass crossfade
     mixSm.setTargetValue (p.mix);

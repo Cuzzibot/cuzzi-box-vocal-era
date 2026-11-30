@@ -27,11 +27,107 @@ void MacroKnob::resized()
     slider.setBounds (r);
 }
 
-void MacroKnob::paint (juce::Graphics& g)
+juce::Rectangle<float> MacroKnob::plateBounds() const
 {
     auto r = getLocalBounds().toFloat();
-    auto plate = r.removeFromBottom (20.0f).withSizeKeepingCentre (juce::jmin (r.getWidth() - 4.0f, 104.0f), 20.0f);
+    return r.removeFromBottom (20.0f).withSizeKeepingCentre (juce::jmin (r.getWidth() - 4.0f, 104.0f), 20.0f);
+}
+
+void MacroKnob::paint (juce::Graphics& g)
+{
+    auto plate = plateBounds();
+    if (detailOpen)
+    {
+        g.setColour (blueGlow.withAlpha (0.45f));
+        g.fillRoundedRectangle (plate.expanded (3.0f), 5.0f);
+    }
     drawNameplate (g, plate, label, 12.0f);
+    if (onLabelClick)
+    {
+        // small blue chevron = "click for detail"
+        juce::Path tri;
+        const float cx = plate.getRight() - 10.0f, cy = plate.getCentreY();
+        if (detailOpen) tri.addTriangle (cx - 4.0f, cy + 2.0f, cx + 4.0f, cy + 2.0f, cx, cy - 3.0f);
+        else            tri.addTriangle (cx - 4.0f, cy - 2.0f, cx + 4.0f, cy - 2.0f, cx, cy + 3.0f);
+        g.setColour (blue);
+        g.fillPath (tri);
+    }
+}
+
+void MacroKnob::mouseUp (const juce::MouseEvent& e)
+{
+    if (onLabelClick && plateBounds().expanded (2.0f).contains (e.position))
+        onLabelClick();
+}
+
+//==============================================================================
+WidthDetail::WidthDetail (juce::AudioProcessorValueTreeState& apvts)
+{
+    mode.addItemList (widthModeNames(), 1);
+    addAndMakeVisible (mode);
+    modeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (apvts, pid::widthMode, mode);
+
+    auto setup = [&] (juce::Slider& s, const char* id, std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& att)
+    {
+        s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 14);
+        s.setColour (juce::Slider::textBoxTextColourId, amber);
+        s.setRotaryParameters (juce::degreesToRadians (-135.0f) + juce::MathConstants<float>::twoPi,
+                               juce::degreesToRadians (135.0f) + juce::MathConstants<float>::twoPi, true);
+        if (auto* p = apvts.getParameter (id)) s.setTooltip (p->getName (64));
+        addAndMakeVisible (s);
+        att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, id, s);
+    };
+    setup (detune, pid::dblDetune, detuneAtt);
+    setup (delay, pid::dblDelay, delayAtt);
+    setup (tone, pid::widthLowCut, toneAtt);
+
+    close.onClick = [this] { if (onClose) onClose(); };
+    addAndMakeVisible (close);
+}
+
+void WidthDetail::resized()
+{
+    auto r = getLocalBounds().reduced (14, 10);
+    auto top = r.removeFromTop (24);
+    close.setBounds (top.removeFromRight (28).reduced (0, 1));
+    r.removeFromTop (6);
+    auto modeCol = r.removeFromLeft (110);
+    mode.setBounds (modeCol.withSizeKeepingCentre (104, 26).translated (0, -8));
+    r.removeFromBottom (14);
+    const int w = r.getWidth() / 3;
+    detune.setBounds (r.removeFromLeft (w).reduced (4, 0));
+    delay.setBounds (r.removeFromLeft (w).reduced (4, 0));
+    tone.setBounds (r.reduced (4, 0));
+}
+
+void WidthDetail::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat();
+    g.setColour (juce::Colours::black.withAlpha (0.45f));
+    g.fillRoundedRectangle (r.translated (0.0f, 3.0f), 10.0f);
+    drawChromeBezel (g, r, 10.0f, 4.0f);
+    auto glass = r.reduced (6.0f);
+    juce::ColourGradient bg (juce::Colour (0xf41b1f26), glass.getX(), glass.getY(),
+                             juce::Colour (0xf407080a), glass.getX(), glass.getBottom(), false);
+    g.setGradientFill (bg);
+    g.fillRoundedRectangle (glass, 7.0f);
+
+    g.setColour (blueGlow);
+    g.setFont (font (13.0f));
+    g.drawText ("WIDTH  -  DETAIL", glass.reduced (10.0f, 6.0f).removeFromTop (20.0f), juce::Justification::centredLeft, false);
+
+    auto body = getLocalBounds().reduced (14, 10);
+    body.removeFromTop (30);
+    auto modeCol = body.removeFromLeft (110);
+    g.setFont (font (10.5f));
+    g.setColour (chromeLight.withAlpha (0.85f));
+    g.drawText ("MODE", modeCol.withTrimmedTop (modeCol.getHeight() / 2 + 8).withHeight (14), juce::Justification::centred, false);
+    auto labels = body.removeFromBottom (14);
+    const int w = labels.getWidth() / 3;
+    g.drawText ("DETUNE", labels.removeFromLeft (w), juce::Justification::centred, false);
+    g.drawText ("DELAY", labels.removeFromLeft (w), juce::Justification::centred, false);
+    g.drawText ("TONE (LOW CUT)", labels, juce::Justification::centred, false);
 }
 
 void TuneBay::paint (juce::Graphics& g)
@@ -95,7 +191,7 @@ void TuneBay::paint (juce::Graphics& g)
 
 //==============================================================================
 VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
-    : AudioProcessorEditor (p), proc (p), dial (p), advanced (p.apvts)
+    : AudioProcessorEditor (p), proc (p), dial (p), advanced (p.apvts), widthDetail (p.apvts)
 {
     setLookAndFeel (&lnf);
 
@@ -116,6 +212,8 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
         knobs.push_back (std::make_unique<MacroKnob> (proc.apvts, id, label));
         addAndMakeVisible (*knobs.back());
     }
+    widthKnob = knobs.back().get(); // WIDTH: nameplate opens the detail popover
+    widthKnob->onLabelClick = [this] { setWidthDetailVisible (! widthDetail.isVisible()); };
     inputKnob = std::make_unique<MacroKnob> (proc.apvts, pid::inTrim, "INPUT");
     mixKnob = std::make_unique<MacroKnob> (proc.apvts, pid::mix, "MIX");
     outputKnob = std::make_unique<MacroKnob> (proc.apvts, pid::output, "OUTPUT");
@@ -141,6 +239,8 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
     addAndMakeVisible (advButton);
 
     addChildComponent (advanced);
+    addChildComponent (widthDetail);
+    widthDetail.onClose = [this] { setWidthDetailVisible (false); };
 
     setSize (kWidth, kHeight);
     timerCallback();
@@ -156,7 +256,19 @@ void VocalEraEditor::setAdvancedVisible (bool show)
 {
     advButton.setToggleState (show, juce::dontSendNotification);
     advanced.setVisible (show);
-    if (show) advanced.toFront (false);
+    if (show)
+    {
+        setWidthDetailVisible (false);
+        advanced.toFront (false);
+    }
+}
+
+void VocalEraEditor::setWidthDetailVisible (bool show)
+{
+    if (show && advanced.isVisible()) setAdvancedVisible (false);
+    widthDetail.setVisible (show);
+    if (widthKnob != nullptr) widthKnob->setDetailOpen (show);
+    if (show) widthDetail.toFront (false);
 }
 
 void VocalEraEditor::timerCallback()
@@ -198,6 +310,7 @@ void VocalEraEditor::resized()
     bypassButton.setBounds (44, 698, 140, 28);
     advButton.setBounds (830, 22, 130, 30);
     advanced.setBounds (24, 258, 952, 432);
+    widthDetail.setBounds (606, 404, 360, 160); // pops up just above the WIDTH knob
 
     renderBackground();
 }

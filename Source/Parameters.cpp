@@ -8,6 +8,11 @@ juce::StringArray micNames()
              "Broadcast Dynamic", "Modern Bright Condenser", "Phone" };
 }
 
+juce::StringArray widthModeNames()
+{
+    return { "Micro Shift", "Doubler", "Wide" };
+}
+
 juce::StringArray echoNoteNames()
 {
     return { "1/2", "1/4 D", "1/4", "1/4 T", "1/8 D", "1/8", "1/8 T", "1/16" };
@@ -141,8 +146,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         std::make_unique<APF> (id (pid::spaceDuck), "Space Duck", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 30.0f, pctAttr()));
 
     addGroup ("width", "Width",
-        std::make_unique<APF> (id (pid::dblDelay), "Doubler Delay", juce::NormalisableRange<float> (5.0f, 40.0f, 0.1f), 14.0f, withUnit ("ms")),
-        std::make_unique<APF> (id (pid::dblDetune), "Doubler Detune", juce::NormalisableRange<float> (0.0f, 30.0f, 0.1f), 8.0f, withUnit ("ct")));
+        std::make_unique<APC> (id (pid::widthMode), "Width Mode", widthModeNames(), 0),
+        std::make_unique<APF> (id (pid::dblDetune), "Width Detune", juce::NormalisableRange<float> (0.0f, 25.0f, 0.1f), 9.0f, withUnit ("ct")),
+        std::make_unique<APF> (id (pid::dblDelay), "Width Delay", juce::NormalisableRange<float> (2.0f, 30.0f, 0.1f), 12.0f, withUnit ("ms")),
+        std::make_unique<APF> (id (pid::widthLowCut), "Width Low Cut", skewed (60.0f, 1200.0f, 300.0f, 1.0f), 250.0f, hzAttr()));
 
     return layout;
 }

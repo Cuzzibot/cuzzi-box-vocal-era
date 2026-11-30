@@ -31,7 +31,7 @@ struct ChainParams
           echoWow = 0.25f, echoDuck = 0.4f;
     float space = 0.25f; int spaceType = 0;
     float spaceDecay = 1.8f, spacePreDelay = 20.0f, spaceDamp = 0.4f, spaceDuck = 0.3f;
-    float width = 0.35f, dblDelay = 14.0f, dblDetune = 8.0f;
+    float width = 0.35f, dblDelay = 12.0f, dblDetune = 9.0f, widthLowCut = 250.0f; int widthMode = 0;
     float mix = 1.0f, outputDb = 0.0f;
     bool bypass = false;
 };
@@ -44,7 +44,8 @@ struct ChainMeters
 // The whole Vocal Era signal path. Order (phase 1):
 //  input trim -> [pitch slot, phase 2] -> mic model -> Tame (de-ess)
 //  -> Smooth Res (resonance tamer) -> Smooth (comp) -> Drive (4x OS sat)
-//  -> Tone/EQ -> Echo (ducked) -> Space (ducked) -> Width -> Mix -> Output
+//  -> Tone/EQ -> Echo (ducked) -> Space (ducked) -> Width (micro-shift /
+//  doubler / wide) -> Mix -> Output
 class VocalChain
 {
 public:

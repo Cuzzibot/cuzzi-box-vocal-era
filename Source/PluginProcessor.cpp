@@ -39,6 +39,7 @@ VocalEraProcessor::VocalEraProcessor()
     raw.spaceType = get (pid::spaceType); raw.spaceDecay = get (pid::spaceDecay); raw.spacePreDelay = get (pid::spacePreDelay);
     raw.spaceDamp = get (pid::spaceDamp); raw.spaceDuck = get (pid::spaceDuck);
     raw.dblDelay = get (pid::dblDelay); raw.dblDetune = get (pid::dblDetune);
+    raw.widthMode = get (pid::widthMode); raw.widthLowCut = get (pid::widthLowCut);
 
     bypassParam = apvts.getParameter (pid::bypass);
 
@@ -144,6 +145,8 @@ void VocalEraProcessor::updateParams() noexcept
     p.width = getP (raw.width) * 0.01f;
     p.dblDelay = getP (raw.dblDelay);
     p.dblDetune = getP (raw.dblDetune);
+    p.widthMode = juce::roundToInt (getP (raw.widthMode));
+    p.widthLowCut = getP (raw.widthLowCut);
     p.mix = getP (raw.mix) * 0.01f;
     p.outputDb = getP (raw.output);
     p.bypass = getP (raw.bypass) > 0.5f;

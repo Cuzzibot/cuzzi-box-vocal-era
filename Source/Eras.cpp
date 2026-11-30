@@ -10,7 +10,7 @@ using namespace pid;
 // Mic index: 0 Vintage Tube Condenser, 1 Ribbon, 2 70s Dynamic,
 //            3 Broadcast Dynamic, 4 Modern Bright Condenser, 5 Phone
 // compMode: 0 Opto, 1 FET.  satMode: 0 Tape, 1 Tube, 2 Console.
-// spaceType: 0 Plate, 1 Spring.
+// spaceType: 0 Plate, 1 Spring.  widthMode: 0 Micro Shift, 1 Doubler, 2 Wide.
 // echoNote: 0 1/2, 1 1/4D, 2 1/4, 3 1/4T, 4 1/8D, 5 1/8, 6 1/8T, 7 1/16
 
 // 70s KINGSTON DUB - the roots lane: dynamic mic into tape, warm and dark,
@@ -27,7 +27,7 @@ const EraSetting kKingston[] = {
     { echo, 45 }, { echoSync, 1 }, { echoNote, 1 }, { echoTime, 450 }, { echoFeedback, 58 },
     { echoLowCut, 280 }, { echoHighCut, 2800 }, { echoWow, 45 }, { echoDuck, 20 },
     { space, 35 }, { spaceType, 1 }, { spaceDecay, 2.2f }, { spacePreDelay, 10 }, { spaceDamp, 55 }, { spaceDuck, 20 },
-    { width, 15 }, { dblDelay, 18 }, { dblDetune, 5 },
+    { width, 15 }, { widthMode, 1 }, { dblDelay, 18 }, { dblDetune, 5 }, { widthLowCut, 200 },
     { mix, 100 }, { output, 0 },
 };
 
@@ -44,7 +44,7 @@ const EraSetting kSoul[] = {
     { echo, 20 }, { echoSync, 1 }, { echoNote, 5 }, { echoTime, 250 }, { echoFeedback, 25 },
     { echoLowCut, 200 }, { echoHighCut, 5000 }, { echoWow, 20 }, { echoDuck, 40 },
     { space, 40 }, { spaceType, 0 }, { spaceDecay, 2.6f }, { spacePreDelay, 30 }, { spaceDamp, 40 }, { spaceDuck, 30 },
-    { width, 35 }, { dblDelay, 14 }, { dblDetune, 7 },
+    { width, 35 }, { widthMode, 1 }, { dblDelay, 14 }, { dblDetune, 7 }, { widthLowCut, 220 },
     { mix, 100 }, { output, 0 },
 };
 
@@ -61,7 +61,7 @@ const EraSetting kRnb[] = {
     { echo, 15 }, { echoSync, 1 }, { echoNote, 4 }, { echoTime, 280 }, { echoFeedback, 25 },
     { echoLowCut, 250 }, { echoHighCut, 6000 }, { echoWow, 15 }, { echoDuck, 50 },
     { space, 35 }, { spaceType, 0 }, { spaceDecay, 1.8f }, { spacePreDelay, 25 }, { spaceDamp, 35 }, { spaceDuck, 35 },
-    { width, 45 }, { dblDelay, 12 }, { dblDetune, 9 },
+    { width, 45 }, { widthMode, 0 }, { dblDelay, 12 }, { dblDetune, 9 }, { widthLowCut, 250 },
     { mix, 100 }, { output, 0 },
 };
 
@@ -79,7 +79,7 @@ const EraSetting kTwoK[] = {
     { echo, 12 }, { echoSync, 1 }, { echoNote, 7 }, { echoTime, 120 }, { echoFeedback, 20 },
     { echoLowCut, 300 }, { echoHighCut, 7000 }, { echoWow, 5 }, { echoDuck, 55 },
     { space, 15 }, { spaceType, 0 }, { spaceDecay, 0.9f }, { spacePreDelay, 15 }, { spaceDamp, 25 }, { spaceDuck, 40 },
-    { width, 55 }, { dblDelay, 10 }, { dblDetune, 10 },
+    { width, 55 }, { widthMode, 0 }, { dblDelay, 9 }, { dblDetune, 11 }, { widthLowCut, 300 },
     { mix, 100 }, { output, 0 },
 };
 
@@ -97,7 +97,7 @@ const EraSetting kTrap[] = {
     { echo, 30 }, { echoSync, 1 }, { echoNote, 2 }, { echoTime, 400 }, { echoFeedback, 30 },
     { echoLowCut, 350 }, { echoHighCut, 6000 }, { echoWow, 10 }, { echoDuck, 75 },
     { space, 25 }, { spaceType, 0 }, { spaceDecay, 1.4f }, { spacePreDelay, 20 }, { spaceDamp, 30 }, { spaceDuck, 60 },
-    { width, 60 }, { dblDelay, 11 }, { dblDetune, 12 },
+    { width, 60 }, { widthMode, 0 }, { dblDelay, 11 }, { dblDetune, 13 }, { widthLowCut, 320 },
     { mix, 100 }, { output, -1 },
 };
 

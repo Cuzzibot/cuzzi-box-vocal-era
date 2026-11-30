@@ -7,6 +7,7 @@
 #include "PluginProcessor.h"
 #include "Parameters.h"
 #include "Eras.h"
+#include "dsp/Width.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (! (cond)) { ++failures; std::cout << "  FAIL: " << msg << std::endl; } } while (0)
@@ -130,7 +131,68 @@ int main()
         }
     }
 
-    // 4) CPU
+    // 4) WIDTH stage: micro-shift pitch accuracy, glitch-free output, mono compatibility
+    {
+        const float fs = 48000.0f;
+        // a) pitch: one micro-shift voice, +10 cents on a 440 Hz sine
+        cb::dsp::MicroShiftVoice v;
+        v.prepare (fs, 0.05f);
+        const float ratio = std::pow (2.0f, 10.0f / 1200.0f);
+        int crossings = 0; float prev = 0.0f, maxStep = 0.0f, prevY = 0.0f;
+        const int settle = (int) fs, len = (int) (fs * 4.0f);
+        for (int i = 0; i < settle + len; ++i)
+        {
+            const float x = 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 440.0f * (float) i / fs);
+            const float y = v.process (x, ratio, 0.012f * fs, 0.0f);
+            if (i >= settle)
+            {
+                if (prev <= 0.0f && y > 0.0f) ++crossings;
+                maxStep = std::max (maxStep, std::abs (y - prevY));
+            }
+            prev = y; prevY = y;
+        }
+        const float measured = (float) crossings / 4.0f;
+        const float expected = 440.0f * ratio;
+        std::cout << "Micro-shift +10 ct on 440 Hz: measured " << measured << " Hz (expected " << expected
+                  << "), max sample step " << maxStep << " (clean sine step ~0.029)" << std::endl;
+        CHECK (std::abs (measured - expected) < 0.6f, "micro-shift pitch off");
+        CHECK (maxStep < 0.06f, "micro-shift glitch (discontinuity)");
+
+        // b) mono compatibility: mono-sum level with WIDTH 100% vs 0%, each mode
+        auto monoSumRms = [&] (int mode, float amount)
+        {
+            cb::dsp::Width w;
+            w.prepare (fs);
+            juce::Random r (7);
+            std::vector<float> L (256), R (256);
+            double acc = 0.0; long cnt = 0;
+            for (int b = 0; b < 600; ++b)
+            {
+                for (int i = 0; i < 256; ++i)
+                {
+                    const float t = (float) (b * 256 + i) / fs;
+                    const float s = 0.3f * std::sin (2.0f * juce::MathConstants<float>::pi * 220.0f * t)
+                                  + 0.15f * std::sin (2.0f * juce::MathConstants<float>::pi * 1650.0f * t)
+                                  + 0.05f * (r.nextFloat() * 2.0f - 1.0f);
+                    L[(size_t) i] = s; R[(size_t) i] = s;
+                }
+                float* chs[2] = { L.data(), R.data() };
+                w.process (chs, 2, 256, amount, mode, 12.0f, 12.0f, 250.0f);
+                if (b > 100)
+                    for (int i = 0; i < 256; ++i) { const double m = 0.5 * (L[(size_t) i] + R[(size_t) i]); acc += m * m; ++cnt; }
+            }
+            return std::sqrt (acc / (double) cnt);
+        };
+        const double ref = monoSumRms (0, 0.0f);
+        for (int mode = 0; mode < 3; ++mode)
+        {
+            const double db = 20.0 * std::log10 (monoSumRms (mode, 1.0f) / ref);
+            std::cout << "Width mode " << cb::widthModeNames()[mode] << " @100%: mono-sum level change " << db << " dB" << std::endl;
+            CHECK (db > -1.5 && db < 3.0, "width mode not mono compatible");
+        }
+    }
+
+    // 5) CPU
     {
         VocalEraProcessor p;
         p.prepareToPlay (48000.0, 256);

@@ -75,14 +75,17 @@ namespace cb::pid
     inline constexpr const char* spaceDamp     = "spaceDamp";
     inline constexpr const char* spaceDuck     = "spaceDuck";
     // Advanced: width / doubler
-    inline constexpr const char* dblDelay  = "dblDelay";
-    inline constexpr const char* dblDetune = "dblDetune";
+    inline constexpr const char* widthMode   = "widthMode";   // Micro Shift / Doubler / Wide
+    inline constexpr const char* dblDelay    = "dblDelay";    // Width Delay (ms)
+    inline constexpr const char* dblDetune   = "dblDetune";   // Width Detune (cents)
+    inline constexpr const char* widthLowCut = "widthLowCut"; // Width Tone / low-cut on the wet (Hz)
 }
 
 namespace cb
 {
     juce::StringArray micNames();
     juce::StringArray echoNoteNames();
+    juce::StringArray widthModeNames();
     float echoNoteBeats (int index); // length of the note in quarter-note beats
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

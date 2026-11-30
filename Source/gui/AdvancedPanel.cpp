@@ -33,7 +33,7 @@ AdvancedPanel::AdvancedPanel (juce::AudioProcessorValueTreeState& s) : apvts (s)
                                    { echoLowCut, "LO CUT" }, { echoHighCut, "HI CUT" }, { echoWow, "WOW" }, { echoDuck, "DUCK" } });
     addSection (2, "SPACE",      { { spaceType, "TYPE" }, { spaceDecay, "DECAY" }, { spacePreDelay, "PRE" },
                                    { spaceDamp, "DAMP" }, { spaceDuck, "DUCK" } });
-    addSection (2, "WIDTH",      { { dblDelay, "DELAY" }, { dblDetune, "DETUNE" } });
+    addSection (2, "WIDTH",      { { widthMode, "MODE" }, { dblDetune, "DETUNE" }, { dblDelay, "DELAY" }, { widthLowCut, "TONE" } });
 }
 
 AdvancedPanel::~AdvancedPanel() = default;
@@ -89,24 +89,33 @@ void AdvancedPanel::resized()
     for (auto& row : rows)
     {
         auto rowArea = area.removeFromTop (rowH).reduced (0, 3);
-        int totalItems = 0;
-        for (auto& s : row) totalItems += (int) s->controls.size();
+        // combos get a wider cell so names like "Micro Shift" fit
+        auto units = [] (const Control& c) { return c.combo ? 1.6f : 1.0f; };
+        float totalUnits = 0.0f;
+        std::vector<float> secUnits;
+        for (auto& s : row)
+        {
+            float u = 0.0f;
+            for (auto& c : s->controls) u += units (*c);
+            secUnits.push_back (u);
+            totalUnits += u;
+        }
         const int gap = 10;
         const int usable = rowArea.getWidth() - gap * ((int) row.size() - 1);
         for (size_t si = 0; si < row.size(); ++si)
         {
             auto& s = row[si];
             const int w = (si + 1 == row.size()) ? rowArea.getWidth()
-                                                 : usable * (int) s->controls.size() / totalItems;
+                                                 : (int) ((float) usable * secUnits[si] / totalUnits);
             s->area = rowArea.removeFromLeft (w);
             rowArea.removeFromLeft (gap);
 
             auto inner = s->area.reduced (4, 2);
             inner.removeFromTop (16); // section title
-            const int cw = inner.getWidth() / (int) s->controls.size();
+            const float unitW = (float) inner.getWidth() / secUnits[si];
             for (auto& c : s->controls)
             {
-                auto cell = inner.removeFromLeft (cw);
+                auto cell = inner.removeFromLeft ((int) (unitW * units (*c)));
                 c->labelArea = cell.removeFromBottom (14);
                 if (c->slider)
                     c->slider->setBounds (cell.reduced (2, 0));

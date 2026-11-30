@@ -54,6 +54,13 @@ int main (int argc, char** argv)
     juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
     ok &= write (*editor, "vocal-era-gui-advanced.png", 1.0f);
 
+    editor->setAdvancedVisible (false);
+    editor->setWidthDetailVisible (true);
+    for (int i = 0; i < 5; ++i)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+    ok &= write (*editor, "vocal-era-gui-width-detail.png", 1.0f);
+    editor->setWidthDetailVisible (false);
+
     proc.loadEra (0);
     editor->setAdvancedVisible (false);
     for (int i = 0; i < 20; ++i)
