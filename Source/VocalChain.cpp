@@ -1,0 +1,155 @@
+#include "VocalChain.h"
+
+namespace cb
+{
+void VocalChain::prepare (double sampleRate, int maxBlockSize, int numChannels)
+{
+    sr = sampleRate;
+    maxBlock = std::max (1, maxBlockSize);
+    numCh = juce::jlimit (1, 2, numChannels);
+
+    pitch.prepare (sr, maxBlock);
+    mic.prepare (sr);
+    deesser.prepare (sr);
+    res.prepare (sr);
+    comp.prepare (sr);
+    sat.prepare (sr, maxBlock, numCh);
+    tone.prepare (sr);
+    duckKey.prepare (sr);
+    echo.prepare (sr);
+    space.prepare (sr);
+    width.prepare (sr);
+
+    latency = pitch.getLatencySamples() + sat.getLatencySamples();
+
+    for (auto& d : dryLine) d.resize (latency + 8);
+    dryBuf.setSize (2, maxBlock, false, true, false);
+    fxIn.setSize (2, maxBlock, false, true, false);
+    echoBuf.setSize (2, maxBlock, false, true, false);
+    key.assign ((size_t) maxBlock, 0.0f);
+
+    trimSm.reset (sr, 0.03);
+    outSm.reset (sr, 0.03);
+    mixSm.reset (sr, 0.03);
+    bypassSm.reset (sr, 0.02);
+    reset();
+}
+
+void VocalChain::reset()
+{
+    pitch.reset(); mic.reset(); deesser.reset(); res.reset(); comp.reset(); sat.reset();
+    tone.reset(); duckKey.reset(); echo.reset(); space.reset(); width.reset();
+    for (auto& d : dryLine) d.reset();
+    dryBuf.clear(); fxIn.clear(); echoBuf.clear();
+    trimSm.setCurrentAndTargetValue (trimSm.getTargetValue());
+    outSm.setCurrentAndTargetValue (outSm.getTargetValue());
+    mixSm.setCurrentAndTargetValue (mixSm.getTargetValue());
+    bypassSm.setCurrentAndTargetValue (bypassSm.getTargetValue());
+}
+
+void VocalChain::process (float* const* ch, int numChannels, int n, const ChainParams& p, ChainMeters& meters) noexcept
+{
+    const int nc = juce::jlimit (1, numCh, numChannels);
+    n = std::min (n, maxBlock);
+    if (n <= 0) return;
+
+    // 0) latency-aligned dry copy (for Mix and click-free Bypass)
+    for (int c = 0; c < nc; ++c)
+    {
+        auto* d = dryBuf.getWritePointer (c);
+        for (int i = 0; i < n; ++i)
+        {
+            dryLine[(size_t) c].push (ch[c][i]);
+            d[i] = dryLine[(size_t) c].readInt (latency + 1);
+        }
+    }
+
+    // 1) input trim
+    trimSm.setTargetValue (juce::Decibels::decibelsToGain (p.inTrimDb));
+    for (int i = 0; i < n; ++i)
+    {
+        const float g = trimSm.getNextValue();
+        for (int c = 0; c < nc; ++c)
+        {
+            ch[c][i] *= g;
+            meters.inPeak = std::max (meters.inPeak, std::abs (ch[c][i]));
+        }
+    }
+
+    // 2) pitch correction slot (phase 2; pass-through for now)
+    pitch.process (ch, nc, n);
+
+    // 3) mic character
+    mic.process (ch, nc, n, p.mic, p.micProx, p.micColor);
+
+    // 4) Tame (de-esser)
+    deesser.process (ch, nc, n, p.tame, p.deessFreq, p.deessRange);
+
+    // 5) Smooth Res (dynamic resonance tamer)
+    res.process (ch, nc, n, p.smoothRes, p.resDepth, p.resSpeed, p.resSharp);
+
+    // 6) Smooth (compressor)
+    comp.process (ch, nc, n, p.smooth, p.compFet, p.compThresh, p.compRatio, p.compAttack, p.compRelease);
+
+    // 7) Drive (oversampled saturation)
+    {
+        juce::dsp::AudioBlock<float> block (ch, (size_t) nc, (size_t) n);
+        sat.process (block, p.drive, p.satMode, p.satMaxDrive, p.satBias);
+    }
+
+    // 8) Tone + 4-band EQ
+    tone.process (ch, nc, n, p.tone);
+
+    // 9/10) Echo then Space, both fed from the processed vocal, both ducked by it
+    for (int c = 0; c < nc; ++c)
+    {
+        fxIn.copyFrom (c, 0, ch[c], n);
+        echoBuf.clear (c, 0, n);
+    }
+    duckKey.process (fxIn.getArrayOfReadPointers(), nc, n, key.data());
+
+    echo.process (fxIn.getArrayOfReadPointers(), nc, n, key.data(), echoBuf.getArrayOfWritePointers(),
+                  p.echo, p.echoMs, p.echoFeedback, p.echoLowCut, p.echoHighCut, p.echoWow, p.echoDuck);
+
+    for (int c = 0; c < nc; ++c)
+    {
+        fxIn.addFrom (c, 0, echoBuf, c, 0, n, 0.5f); // the reverb hears some echo too
+        juce::FloatVectorOperations::add (ch[c], echoBuf.getReadPointer (c), n);
+    }
+
+    space.process (fxIn.getArrayOfReadPointers(), nc, n, key.data(), ch,
+                   p.space, p.spaceType, p.spaceDecay, p.spacePreDelay, p.spaceDamp, p.spaceDuck);
+
+    // 11) Width (doubler + widener)
+    width.process (ch, nc, n, p.width, p.dblDelay, p.dblDetune);
+
+    // 12) Mix, Output, Bypass crossfade
+    mixSm.setTargetValue (p.mix);
+    outSm.setTargetValue (juce::Decibels::decibelsToGain (p.outputDb));
+    bypassSm.setTargetValue (p.bypass ? 1.0f : 0.0f);
+    bool bad = false;
+    for (int i = 0; i < n; ++i)
+    {
+        const float m = mixSm.getNextValue(), g = outSm.getNextValue(), b = bypassSm.getNextValue();
+        for (int c = 0; c < nc; ++c)
+        {
+            const float dry = dryBuf.getSample (c, i);
+            const float wet = (dry + m * (ch[c][i] - dry)) * g;
+            float y = wet + b * (dry - wet);
+            if (! std::isfinite (y)) { bad = true; y = 0.0f; }
+            ch[c][i] = y;
+            meters.outPeak = std::max (meters.outPeak, std::abs (y));
+        }
+    }
+
+    meters.compGrDb = std::max (meters.compGrDb, comp.takeMaxGrDb());
+    meters.deessGrDb = std::max (meters.deessGrDb, deesser.takeMaxReductionDb());
+    meters.resCutDb = std::max (meters.resCutDb, res.takeMaxCutDb());
+
+    if (bad) // never let a numerical blow-up stick around
+    {
+        for (int c = 0; c < nc; ++c) juce::FloatVectorOperations::clear (ch[c], n);
+        reset();
+    }
+}
+} // namespace cb
