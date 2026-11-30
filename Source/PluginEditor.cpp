@@ -1,274 +1,335 @@
 #include "PluginEditor.h"
 #include "Parameters.h"
 #include "Eras.h"
+#include "gui/RadioSkin.h"
+#include "gui/Render.h"
 
 using namespace cb;
 using namespace cb::ui;
-using namespace cb::ui::colours;
+using UiSound = cb::dsp::UiSounds;
+namespace L = cb::ui::layout;
 
 //==============================================================================
-MacroKnob::MacroKnob (juce::AudioProcessorValueTreeState& apvts, const char* paramId, const juce::String& l)
-    : label (l)
+MacroKnob::MacroKnob (juce::AudioProcessorValueTreeState& apvts, const char* paramId, const juce::String& l, Style st)
+    : label (l), style (st)
 {
     slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
     slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
     slider.setPopupDisplayEnabled (true, true, nullptr, 1200);
     slider.setRotaryParameters (juce::degreesToRadians (-135.0f) + juce::MathConstants<float>::twoPi,
                                 juce::degreesToRadians (135.0f) + juce::MathConstants<float>::twoPi, true);
+    slider.getProperties().set ("cbKnob", style == Style::Big ? "big" : "small");
+    slider.setMouseDragSensitivity (style == Style::Big ? 260 : 200);
     if (auto* p = apvts.getParameter (paramId)) slider.setTooltip (p->getName (64));
     addAndMakeVisible (slider);
     attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, paramId, slider);
+
+    // stepped params (mic model) click once per step
+    if (auto* c = dynamic_cast<juce::AudioParameterChoice*> (apvts.getParameter (paramId)))
+        detents = c->choices.size() - 1;
+
+    slider.onValueChange = [this]
+    {
+        const int d = (int) std::floor (slider.valueToProportionOfLength (slider.getValue()) * (double) detents + 0.5);
+        if (lastDetent >= 0 && d != lastDetent && slider.isMouseButtonDown() && onDetent) onDetent();
+        lastDetent = d;
+    };
+    lastDetent = (int) std::floor (slider.valueToProportionOfLength (slider.getValue()) * (double) detents + 0.5);
+}
+
+juce::Rectangle<float> MacroKnob::labelBounds() const
+{
+    auto r = getLocalBounds().toFloat();
+    return style == Style::Big ? r.removeFromTop (20.0f).withSizeKeepingCentre (90.0f, 20.0f)
+                               : r.removeFromTop (16.0f);
 }
 
 void MacroKnob::resized()
 {
     auto r = getLocalBounds();
-    r.removeFromBottom (24);
-    slider.setBounds (r);
-}
-
-juce::Rectangle<float> MacroKnob::plateBounds() const
-{
-    auto r = getLocalBounds().toFloat();
-    return r.removeFromBottom (20.0f).withSizeKeepingCentre (juce::jmin (r.getWidth() - 4.0f, 104.0f), 20.0f);
+    if (style == Style::Big) { r.removeFromTop (24); slider.setBounds (r.withSizeKeepingCentre ((int) L::bigKnob + 4, (int) L::bigKnob + 4)); }
+    else { r.removeFromTop (20); slider.setBounds (r.withSizeKeepingCentre ((int) L::smallKnob + 4, (int) L::smallKnob + 4)); }
 }
 
 void MacroKnob::paint (juce::Graphics& g)
 {
-    auto plate = plateBounds();
-    if (detailOpen)
+    auto lb = labelBounds();
+    if (style == Style::Big) skin::drawPill (g, lb, label, detailOpen);
+    else
     {
-        g.setColour (blueGlow.withAlpha (0.45f));
-        g.fillRoundedRectangle (plate.expanded (3.0f), 5.0f);
-    }
-    drawNameplate (g, plate, label, 12.0f);
-    if (onLabelClick)
-    {
-        // small blue chevron = "click for detail"
-        juce::Path tri;
-        const float cx = plate.getRight() - 10.0f, cy = plate.getCentreY();
-        if (detailOpen) tri.addTriangle (cx - 4.0f, cy + 2.0f, cx + 4.0f, cy + 2.0f, cx, cy - 3.0f);
-        else            tri.addTriangle (cx - 4.0f, cy - 2.0f, cx + 4.0f, cy - 2.0f, cx, cy + 3.0f);
-        g.setColour (blue);
-        g.fillPath (tri);
+        if (detailOpen)
+        {
+            g.setColour (skin::col::phosphor.withAlpha (0.5f));
+            g.fillRoundedRectangle (lb.withSizeKeepingCentre (62.0f, 15.0f), 7.0f);
+        }
+        skin::drawEngravedText (g, label, lb, 12.5f, false);
     }
 }
 
 void MacroKnob::mouseUp (const juce::MouseEvent& e)
 {
-    if (onLabelClick && plateBounds().expanded (2.0f).contains (e.position))
+    if (onLabelClick && labelBounds().expanded (3.0f).contains (e.position))
         onLabelClick();
 }
 
-//==============================================================================
-WidthDetail::WidthDetail (juce::AudioProcessorValueTreeState& apvts)
+void SpeakerButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
 {
-    mode.addItemList (widthModeNames(), 1);
-    addAndMakeVisible (mode);
-    modeAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (apvts, pid::widthMode, mode);
+    auto r = getLocalBounds().toFloat().reduced (2.0f);
+    const auto c = r.getCentre();
+    const float rad = r.getWidth() * 0.5f;
+    juce::ColourGradient body (juce::Colour (0xff3a3d42), c.x, c.y - rad, juce::Colour (0xff050506), c.x, c.y + rad, false);
+    g.setGradientFill (body);
+    g.fillEllipse (r.translated (0.0f, down ? 0.8f : 0.0f));
+    g.setColour (juce::Colours::white.withAlpha (highlighted ? 0.32f : 0.22f));
+    g.fillEllipse (r.reduced (rad * 0.3f, rad * 0.55f).withY (r.getY() + rad * 0.12f));
 
-    auto setup = [&] (juce::Slider& s, const char* id, std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>& att)
+    const float h = rad * 0.9f, x = c.x - h * 0.55f, cy = c.y + (down ? 0.8f : 0.0f);
+    juce::Path spk;
+    spk.addRectangle (x, cy - h * 0.18f, h * 0.24f, h * 0.36f);
+    spk.startNewSubPath (x + h * 0.24f, cy - h * 0.18f);
+    spk.lineTo (x + h * 0.52f, cy - h * 0.42f);
+    spk.lineTo (x + h * 0.52f, cy + h * 0.42f);
+    spk.lineTo (x + h * 0.24f, cy + h * 0.18f);
+    spk.closeSubPath();
+    g.setColour (juce::Colour (0xffeeeeea));
+    g.fillPath (spk);
+    const float wx = x + h * 0.62f;
+    if (getToggleState())
     {
-        s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        s.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 14);
-        s.setColour (juce::Slider::textBoxTextColourId, amber);
-        s.setRotaryParameters (juce::degreesToRadians (-135.0f) + juce::MathConstants<float>::twoPi,
-                               juce::degreesToRadians (135.0f) + juce::MathConstants<float>::twoPi, true);
-        if (auto* p = apvts.getParameter (id)) s.setTooltip (p->getName (64));
-        addAndMakeVisible (s);
-        att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, id, s);
-    };
-    setup (detune, pid::dblDetune, detuneAtt);
-    setup (delay, pid::dblDelay, delayAtt);
-    setup (tone, pid::widthLowCut, toneAtt);
-
-    close.onClick = [this] { if (onClose) onClose(); };
-    addAndMakeVisible (close);
+        for (int i = 0; i < 2; ++i)
+        {
+            juce::Path arc;
+            const float rr = h * (0.22f + 0.2f * (float) i);
+            arc.addCentredArc (wx, cy, rr, rr, 0.0f, 0.6f, 2.55f, true);
+            g.strokePath (arc, juce::PathStrokeType (1.4f));
+        }
+    }
+    else
+    {
+        g.setColour (skin::col::red);
+        g.drawLine (wx, cy - h * 0.2f, wx + h * 0.38f, cy + h * 0.2f, 1.6f);
+        g.drawLine (wx, cy + h * 0.2f, wx + h * 0.38f, cy - h * 0.2f, 1.6f);
+    }
 }
 
-void WidthDetail::resized()
-{
-    auto r = getLocalBounds().reduced (14, 10);
-    auto top = r.removeFromTop (24);
-    close.setBounds (top.removeFromRight (28).reduced (0, 1));
-    r.removeFromTop (6);
-    auto modeCol = r.removeFromLeft (110);
-    mode.setBounds (modeCol.withSizeKeepingCentre (104, 26).translated (0, -8));
-    r.removeFromBottom (14);
-    const int w = r.getWidth() / 3;
-    detune.setBounds (r.removeFromLeft (w).reduced (4, 0));
-    delay.setBounds (r.removeFromLeft (w).reduced (4, 0));
-    tone.setBounds (r.reduced (4, 0));
-}
-
-void WidthDetail::paint (juce::Graphics& g)
+void JewelButton::paintButton (juce::Graphics& g, bool, bool)
 {
     auto r = getLocalBounds().toFloat();
-    g.setColour (juce::Colours::black.withAlpha (0.45f));
-    g.fillRoundedRectangle (r.translated (0.0f, 3.0f), 10.0f);
-    drawChromeBezel (g, r, 10.0f, 4.0f);
-    auto glass = r.reduced (6.0f);
-    juce::ColourGradient bg (juce::Colour (0xf41b1f26), glass.getX(), glass.getY(),
-                             juce::Colour (0xf407080a), glass.getX(), glass.getBottom(), false);
-    g.setGradientFill (bg);
-    g.fillRoundedRectangle (glass, 7.0f);
-
-    g.setColour (blueGlow);
-    g.setFont (font (13.0f));
-    g.drawText ("WIDTH  -  DETAIL", glass.reduced (10.0f, 6.0f).removeFromTop (20.0f), juce::Justification::centredLeft, false);
-
-    auto body = getLocalBounds().reduced (14, 10);
-    body.removeFromTop (30);
-    auto modeCol = body.removeFromLeft (110);
-    g.setFont (font (10.5f));
-    g.setColour (chromeLight.withAlpha (0.85f));
-    g.drawText ("MODE", modeCol.withTrimmedTop (modeCol.getHeight() / 2 + 8).withHeight (14), juce::Justification::centred, false);
-    auto labels = body.removeFromBottom (14);
-    const int w = labels.getWidth() / 3;
-    g.drawText ("DETUNE", labels.removeFromLeft (w), juce::Justification::centred, false);
-    g.drawText ("DELAY", labels.removeFromLeft (w), juce::Justification::centred, false);
-    g.drawText ("TONE (LOW CUT)", labels, juce::Justification::centred, false);
-}
-
-void TuneBay::paint (juce::Graphics& g)
-{
-    auto r = getLocalBounds().toFloat();
-    drawChromeBezel (g, r, 10.0f, 4.0f);
-    auto glass = r.reduced (6.0f);
-    juce::ColourGradient bg (juce::Colour (0xff161a20), glass.getX(), glass.getY(),
-                             juce::Colour (0xff07080a), glass.getX(), glass.getBottom(), false);
-    g.setGradientFill (bg);
-    g.fillRoundedRectangle (glass, 7.0f);
-
-    // faint outline of the coming module: keyboard | pitch graph | speed/humanize
-    auto inner = glass.reduced (14.0f, 12.0f);
-    auto keys = inner.removeFromLeft (inner.getWidth() * 0.30f);
-    auto knobsArea = inner.removeFromRight (inner.getWidth() * 0.24f);
-    inner.reduce (14.0f, 0.0f);
-
-    const auto ghost = juce::Colour (0xff2c3e5c);
-    g.setColour (ghost);
-    const int white = 14;
-    const float kw = keys.getWidth() / (float) white;
-    for (int k = 0; k < white; ++k)
-        g.drawRect (juce::Rectangle<float> (keys.getX() + kw * (float) k, keys.getY(), kw, keys.getHeight()), 1.0f);
-    for (int k = 0; k < white - 1; ++k)
-    {
-        const int n = k % 7;
-        if (n == 2 || n == 6) continue;
-        g.fillRect (juce::Rectangle<float> (keys.getX() + kw * ((float) k + 0.68f), keys.getY(), kw * 0.64f, keys.getHeight() * 0.58f));
-    }
-
-    g.setColour (ghost.withAlpha (0.6f));
-    for (int i = 0; i <= 4; ++i)
-        g.fillRect (inner.getX(), inner.getY() + inner.getHeight() * (float) i / 4.0f, inner.getWidth(), 1.0f);
-    juce::Path curve;
-    for (int i = 0; i <= 60; ++i)
-    {
-        const float t = (float) i / 60.0f;
-        const float y = inner.getCentreY() + std::sin (t * 9.0f) * inner.getHeight() * 0.18f * (1.0f - t * 0.6f);
-        if (i == 0) curve.startNewSubPath (inner.getX() + t * inner.getWidth(), y);
-        else curve.lineTo (inner.getX() + t * inner.getWidth(), y);
-    }
-    g.setColour (ghost);
-    g.strokePath (curve, juce::PathStrokeType (1.5f));
-
-    const float kd = juce::jmin (knobsArea.getHeight() - 22.0f, knobsArea.getWidth() * 0.4f);
-    for (int i = 0; i < 2; ++i)
-    {
-        auto kr = juce::Rectangle<float> (kd, kd).withCentre ({ knobsArea.getX() + knobsArea.getWidth() * (0.27f + 0.46f * (float) i),
-                                                                knobsArea.getY() + kd * 0.5f + 2.0f });
-        g.drawEllipse (kr, 1.2f);
-        g.setFont (font (10.0f));
-        g.drawText (i == 0 ? "SPEED" : "HUMANIZE", kr.withY (kr.getBottom() + 2.0f).withHeight (14.0f).expanded (20.0f, 0.0f),
-                    juce::Justification::centred, false);
-    }
-
-    g.setColour (blueGlow.withAlpha (0.75f));
-    g.setFont (font (12.0f));
-    g.drawText ("TUNE MODULE  -  PHASE 2", glass.reduced (12.0f, 6.0f), juce::Justification::topRight, false);
+    skin::drawJewel (g, r.getCentre(), 8.5f, getToggleState());
 }
 
 //==============================================================================
 VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
-    : AudioProcessorEditor (p), proc (p), dial (p), advanced (p.apvts), widthDetail (p.apvts)
+    : AudioProcessorEditor (p), proc (p), eqScreen (p), meterScreen (p), tuneScreen (p), advanced (p.apvts)
 {
     setLookAndFeel (&lnf);
+    setWantsKeyboardFocus (true);
+    using namespace pid;
 
-    addAndMakeVisible (dial);
-    addAndMakeVisible (tuneBay);
-
-    micBox.addItemList (micNames(), 1);
-    micBox.setTooltip ("Mic character model");
-    addAndMakeVisible (micBox);
-    micAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, pid::mic, micBox);
-
-    const std::pair<const char*, const char*> macros[] = {
-        { pid::drive, "DRIVE" }, { pid::smooth, "SMOOTH" }, { pid::tame, "TAME" }, { pid::smoothRes, "SMOOTH RES" },
-        { pid::warmth, "WARMTH" }, { pid::presence, "PRESENCE" }, { pid::air, "AIR" }, { pid::echo, "ECHO" },
-        { pid::space, "SPACE" }, { pid::width, "WIDTH" } };
-    for (auto& [id, label] : macros)
+    // glass screens
+    auto tabs = [this] (int t)
     {
-        knobs.push_back (std::make_unique<MacroKnob> (proc.apvts, id, label));
-        addAndMakeVisible (*knobs.back());
-    }
-    widthKnob = knobs.back().get(); // WIDTH: nameplate opens the detail popover
-    widthKnob->onLabelClick = [this] { setWidthDetailVisible (! widthDetail.isVisible()); };
-    inputKnob = std::make_unique<MacroKnob> (proc.apvts, pid::inTrim, "INPUT");
-    mixKnob = std::make_unique<MacroKnob> (proc.apvts, pid::mix, "MIX");
-    outputKnob = std::make_unique<MacroKnob> (proc.apvts, pid::output, "OUTPUT");
-    addAndMakeVisible (*inputKnob);
-    addAndMakeVisible (*mixKnob);
-    addAndMakeVisible (*outputKnob);
+        proc.triggerUiSound (UiSound::Tick);
+        if (t == 0) { homeScreen = kEq; showDialScreen (kEq); }
+        else if (t == 1) { homeScreen = kMeter; showDialScreen (kMeter); }
+        else setAdvancedVisible (true);
+    };
+    eqScreen.onTab = tabs;
+    meterScreen.onTab = tabs;
+    eqScreen.onTick = [this] { proc.triggerUiSound (UiSound::Tick); };
+    addAndMakeVisible (eqScreen);
+    addChildComponent (meterScreen);
+    addChildComponent (tuneScreen);
+    tuneScreen.onTick = [this] { proc.triggerUiSound (UiSound::Tick); };
+    tuneScreen.onAutoKeyFinished = [this] { autoKey.setToggleState (false, juce::dontSendNotification); };
 
+    using Items = std::initializer_list<std::pair<const char*, const char*>>;
+    auto addDetail = [this] (const char* title, Items items, const char* hint = "")
+    {
+        auto d = std::make_unique<SectionDetail> (proc.apvts, title, items);
+        d->setHint (hint);
+        d->onClose = [this] { showDialScreen (homeScreen); };
+        addChildComponent (*d);
+        details.push_back (std::move (d));
+    };
+    // order == Section enum
+    addDetail ("MIC", Items { { mic, "MODEL" }, { micProx, "PROXIMITY" }, { micColor, "COLOR" } });
+    addDetail ("DRIVE", Items { { satMode, "MODE" }, { satMaxDrive, "MAX DRIVE" }, { satBias, "BIAS" } });
+    addDetail ("SMOOTH", Items { { compMode, "MODE" }, { compThresh, "THRESH" }, { compRatio, "RATIO" }, { compAttack, "ATTACK" },
+                                 { compRelease, "RELEASE" }, { tame, "TAME" }, { smoothRes, "RES" } },
+               "VOX = ONE-KNOB LEVELLER (THRESH/RATIO/TIMES AUTO)");
+    addDetail ("TONE", Items { { toneTilt, "TILT" }, { warmth, "WARMTH" }, { presence, "PRESENCE" }, { air, "AIR" }, { hpf, "LOW CUT" } },
+               "FULL 8-BAND EQ ON THE EQ SCREEN");
+    addDetail ("ECHO", Items { { echoSync, "SYNC" }, { echoNote, "NOTE" }, { echoTime, "TIME" }, { echoFeedback, "FDBK" },
+                               { echoLowCut, "LO CUT" }, { echoHighCut, "HI CUT" }, { echoWow, "WOW" }, { echoDuck, "DUCK" } });
+    addDetail ("SPACE", Items { { spaceType, "TYPE" }, { spaceDecay, "DECAY" }, { spacePreDelay, "PRE-DELAY" }, { spaceDamp, "DAMP" }, { spaceDuck, "DUCK" } });
+    addDetail ("WIDTH", Items { { widthMode, "MODE" }, { dblDetune, "DETUNE" }, { dblDelay, "DELAY" }, { widthLowCut, "TONE (LOW CUT)" } });
+    addDetail ("RIDE", Items { { ride, "AMOUNT" }, { rideTarget, "TARGET" }, { rideSpeed, "SPEED" } },
+               "VOCAL RIDER: RIDES LEVEL BEFORE THE MIC STAGE");
+
+    // big knobs: MIC DRIVE SMOOTH | TONE ECHO SPACE
+    const std::tuple<const char*, const char*, int> bigs[] = {
+        { mic, "MIC", secMic }, { drive, "DRIVE", secDrive }, { smooth, "SMOOTH", secSmooth },
+        { toneTilt, "TONE", secTone }, { echo, "ECHO", secEcho }, { space, "SPACE", secSpace } };
+    for (auto& [id, label, sec] : bigs)
+    {
+        auto k = std::make_unique<MacroKnob> (proc.apvts, id, label, MacroKnob::Style::Big);
+        const int s = sec;
+        k->onLabelClick = [this, s] { proc.triggerUiSound (UiSound::Tick); showDialScreen (currentScreen == s ? homeScreen : s); };
+        k->onDetent = [this] { proc.triggerUiSound (UiSound::Tick); };
+        addAndMakeVisible (*k);
+        bigKnobs.push_back (std::move (k));
+        bigSection.push_back (s);
+    }
+    const std::tuple<const char*, const char*, int> decks[] = {
+        { inTrim, "INPUT", -1 }, { ride, "RIDE", secRide }, { width, "WIDTH", secWidth }, { mix, "MIX", -1 }, { output, "OUTPUT", -1 } };
+    for (auto& [id, label, sec] : decks)
+    {
+        auto k = std::make_unique<MacroKnob> (proc.apvts, id, label, MacroKnob::Style::Deck);
+        const int s = sec;
+        if (s >= 0) k->onLabelClick = [this, s] { proc.triggerUiSound (UiSound::Tick); showDialScreen (currentScreen == s ? homeScreen : s); };
+        k->onDetent = [this] { proc.triggerUiSound (UiSound::Tick); };
+        addAndMakeVisible (*k);
+        deckKnobs.push_back (std::move (k));
+        deckSection.push_back (s);
+    }
+
+    // era keys (latching: the active era stays pressed down)
+    static const char* keyNames[] = { "DUB", "SOUL", "R&B", "2000s", "TRAP" };
     for (int e = 0; e < getNumEras(); ++e)
     {
-        auto* b = eraKeys.add (new juce::TextButton (getEra (e).keyLabel));
+        auto* b = eraKeys.add (new juce::TextButton (e < 5 ? keyNames[e] : getEra (e).keyLabel));
         b->getProperties().set ("cbKey", true);
-        b->setClickingTogglesState (false);
         b->setTooltip (juce::String ("Load era: ") + getEra (e).name);
-        b->onClick = [this, e] { proc.loadEra (e); };
+        b->onClick = [this, e] { proc.triggerUiSound (UiSound::Clunk); proc.loadEra (e); timerCallback(); };
         addAndMakeVisible (b);
     }
 
-    addAndMakeVisible (bypassButton);
-    bypassAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, pid::bypass, bypassButton);
+    tuneKey.getProperties().set ("cbDome", true);
+    tuneKey.setTooltip ("TUNE screen (pitch correction - DSP in phase 2). ESC to return.");
+    tuneKey.onClick = [this]
+    {
+        proc.triggerUiSound (UiSound::Clunk);
+        showDialScreen (currentScreen == kTuneScreen ? homeScreen : kTuneScreen);
+    };
+    addAndMakeVisible (tuneKey);
+    autoKey.getProperties().set ("cbDome", true);
+    autoKey.setTooltip ("AUTO KEY: detect key/scale from the beat (phase 2)");
+    autoKey.onClick = [this] { proc.triggerUiSound (UiSound::Clunk); startAutoKey(); };
+    addAndMakeVisible (autoKey);
 
-    advButton.setClickingTogglesState (true);
-    advButton.onClick = [this] { setAdvancedVisible (advButton.getToggleState()); };
-    addAndMakeVisible (advButton);
+    powerLamp.setTooltip ("Power: lamp lit = active, click to bypass");
+    powerLamp.onClick = [this]
+    {
+        proc.triggerUiSound (UiSound::Clunk);
+        if (auto* prm = proc.apvts.getParameter (pid::bypass))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (powerLamp.getToggleState() ? 0.0f : 1.0f);
+            prm->endChangeGesture();
+        }
+    };
+    addAndMakeVisible (powerLamp);
+
+    soundButton.setToggleState (proc.getUiSoundsEnabled(), juce::dontSendNotification);
+    soundButton.setTooltip ("UI sounds on/off (only heard while the transport is stopped)");
+    soundButton.onClick = [this] { proc.setUiSoundsEnabled (soundButton.getToggleState()); };
+    addAndMakeVisible (soundButton);
 
     addChildComponent (advanced);
-    addChildComponent (widthDetail);
-    widthDetail.onClose = [this] { setWidthDetailVisible (false); };
+    addChildComponent (toastView);
+    addChildComponent (boot);
+    boot.onFinished = [this] { showDialScreen (homeScreen, true); };
 
+    lastMic = juce::roundToInt (proc.apvts.getRawParameterValue (pid::mic)->load());
+    lastEra = proc.getCurrentEra();
     setSize (kWidth, kHeight);
     timerCallback();
     startTimerHz (15);
+
+    // power-on: boot screen + valve warm-up hum
+    boot.start();
+    boot.toFront (false);
+    proc.triggerUiSound (UiSound::Hum);
 }
 
 VocalEraEditor::~VocalEraEditor()
 {
+    juce::Desktop::getInstance().getAnimator().cancelAllAnimations (false);
     setLookAndFeel (nullptr);
+}
+
+void VocalEraEditor::skipBoot()
+{
+    if (boot.isVisible()) boot.finish();
+}
+
+juce::Component* VocalEraEditor::screenComponent (int screen)
+{
+    if (screen == kEq) return &eqScreen;
+    if (screen == kMeter) return &meterScreen;
+    if (screen == kTuneScreen) return &tuneScreen;
+    if (screen >= 0 && screen < (int) details.size()) return details[(size_t) screen].get();
+    return nullptr;
+}
+
+void VocalEraEditor::showDialScreen (int screen, bool animate)
+{
+    if (screen != currentScreen)
+    {
+        auto& anim = juce::Desktop::getInstance().getAnimator();
+        if (auto* old = screenComponent (currentScreen))
+        {
+            anim.cancelAnimation (old, false);
+            if (animate) anim.fadeOut (old, 160);
+            else old->setVisible (false);
+        }
+        currentScreen = screen;
+    }
+    if (auto* now = screenComponent (screen))
+    {
+        auto& anim = juce::Desktop::getInstance().getAnimator();
+        anim.cancelAnimation (now, false);
+        now->toFront (false);
+        if (animate) { now->setAlpha (0.0f); now->setVisible (true); anim.animateComponent (now, now->getBounds(), 1.0f, 240, false, 1.0, 0.0); }
+        else { now->setAlpha (1.0f); now->setVisible (true); }
+    }
+    if (boot.isVisible()) boot.toFront (false);
+    if (toastView.isVisible()) toastView.toFront (false);
+
+    for (size_t i = 0; i < bigKnobs.size(); ++i) bigKnobs[i]->setDetailOpen (bigSection[i] >= 0 && bigSection[i] == screen);
+    for (size_t i = 0; i < deckKnobs.size(); ++i) deckKnobs[i]->setDetailOpen (deckSection[i] >= 0 && deckSection[i] == screen);
+    tuneKey.setToggleState (screen == kTuneScreen, juce::dontSendNotification);
+    if (screen != homeScreen) grabKeyboardFocus();
+}
+
+void VocalEraEditor::startAutoKey()
+{
+    showDialScreen (kTuneScreen);
+    autoKey.setToggleState (true, juce::dontSendNotification);
+    tuneScreen.startAutoKey();
+}
+
+bool VocalEraEditor::keyPressed (const juce::KeyPress& key)
+{
+    if (key == juce::KeyPress::escapeKey)
+    {
+        if (advanced.isVisible()) { setAdvancedVisible (false); return true; }
+        if (currentScreen != homeScreen) { showDialScreen (homeScreen); return true; }
+    }
+    return false;
 }
 
 void VocalEraEditor::setAdvancedVisible (bool show)
 {
-    advButton.setToggleState (show, juce::dontSendNotification);
     advanced.setVisible (show);
-    if (show)
-    {
-        setWidthDetailVisible (false);
-        advanced.toFront (false);
-    }
+    if (show) { advanced.toFront (false); grabKeyboardFocus(); }
 }
 
-void VocalEraEditor::setWidthDetailVisible (bool show)
+void VocalEraEditor::toast (const juce::String& text)
 {
-    if (show && advanced.isVisible()) setAdvancedVisible (false);
-    widthDetail.setVisible (show);
-    if (widthKnob != nullptr) widthKnob->setDetailOpen (show);
-    if (show) widthDetail.toFront (false);
+    if (boot.isVisible()) return;
+    toastView.show (text);
 }
 
 void VocalEraEditor::timerCallback()
@@ -276,113 +337,68 @@ void VocalEraEditor::timerCallback()
     const int era = proc.getCurrentEra();
     for (int i = 0; i < eraKeys.size(); ++i)
         eraKeys[i]->setToggleState (i == era, juce::dontSendNotification);
+    if (era != lastEra) { if (era >= 0) toast (juce::String ("ERA:  ") + getEra (era).name); lastEra = era; }
+
+    const int m = juce::roundToInt (proc.apvts.getRawParameterValue (pid::mic)->load());
+    if (m != lastMic) { toast ("MIC:  " + micNames()[m].toUpperCase()); lastMic = m; }
+
+    powerLamp.setToggleState (proc.apvts.getRawParameterValue (pid::bypass)->load() < 0.5f, juce::dontSendNotification);
 }
 
 void VocalEraEditor::resized()
 {
-    // Layout map (1000 x 740):
-    //  header 0..92 | mic+input / amber dial / mix+output 100..250 | era keys 262..314
-    //  tune bay (phase 2) 326..436 | macro knobs 448..688 | bottom bar 696..728
-    dial.setBounds (262, 100, 476, 152);
+    const auto gl = L::glass().toNearestInt();
+    eqScreen.setBounds (gl);
+    meterScreen.setBounds (gl);
+    tuneScreen.setBounds (gl);
+    boot.setBounds (gl);
+    toastView.setBounds (gl);
+    for (auto& d : details) d->setBounds (gl);
 
-    micBox.setBounds (40, 122, 196, 28);
-    inputKnob->setBounds (88, 156, 100, 96);
-    mixKnob->setBounds (762, 132, 100, 112);
-    outputKnob->setBounds (862, 132, 100, 112);
+    for (size_t i = 0; i < bigKnobs.size(); ++i)
+    {
+        const auto c = L::bigKnobCentre ((int) i);
+        bigKnobs[i]->setBounds (juce::Rectangle<int> ((int) c.x - 52, (int) c.y - 76, 104, 76 + 52));
+    }
+    for (size_t i = 0; i < deckKnobs.size(); ++i)
+    {
+        const auto c = L::deckKnobCentre ((int) i);
+        deckKnobs[i]->setBounds (juce::Rectangle<int> ((int) c.x - 40, 340, 80, (int) c.y - 340 + 24));
+    }
 
-    const int keyW = 88, keyGap = 9, keysTotal = keyW * eraKeys.size() + keyGap * (eraKeys.size() - 1);
-    int kx = 500 - keysTotal / 2;
+    const auto tray = L::keyTray();
+    const int keyW = 66, gap = 5;
+    int kx = (int) tray.getX() + 6;
     for (auto* k : eraKeys)
     {
-        k->setBounds (kx, 262, keyW, 52);
-        kx += keyW + keyGap;
+        k->setBounds (kx, (int) tray.getY() + 5, keyW, (int) tray.getHeight() - 10);
+        kx += keyW + gap;
     }
+    const auto tb = L::tuneBlock();
+    tuneKey.setBounds (juce::Rectangle<int> (26, 26).withCentre ({ (int) (tb.getX() + tb.getWidth() * 0.25f), (int) tb.getY() + 30 }));
+    autoKey.setBounds (juce::Rectangle<int> (26, 26).withCentre ({ (int) (tb.getX() + tb.getWidth() * 0.75f), (int) tb.getY() + 30 }));
 
-    tuneBay.setBounds (30, 326, 940, 110);
-
-    const int cols = 5, kwid = 150, rowH = 120, x0 = 500 - (cols * kwid) / 2;
-    for (size_t i = 0; i < knobs.size(); ++i)
-    {
-        const int row = (int) i / cols, col = (int) i % cols;
-        knobs[i]->setBounds (x0 + col * kwid + 15, 448 + row * rowH, kwid - 30, rowH - 4);
-    }
-
-    bypassButton.setBounds (44, 698, 140, 28);
-    advButton.setBounds (830, 22, 130, 30);
-    advanced.setBounds (24, 258, 952, 432);
-    widthDetail.setBounds (606, 404, 360, 160); // pops up just above the WIDTH knob
-
-    renderBackground();
+    powerLamp.setBounds (juce::Rectangle<int> (24, 24).withCentre (L::lampCentre().toInt()));
+    soundButton.setBounds (juce::Rectangle<int> (29, 29).withCentre (L::speakerCentre().toInt()));
+    advanced.setBounds (getLocalBounds().reduced (14));
+    advanced.onClose = [this] { proc.triggerUiSound (UiSound::Tick); setAdvancedVisible (false); };
+    background = {};
 }
 
 void VocalEraEditor::renderBackground()
 {
-    const float scale = 2.0f; // crisp on HiDPI
-    background = juce::Image (juce::Image::ARGB, (int) (kWidth * scale), (int) (kHeight * scale), true);
-    juce::Graphics g (background);
-    g.addTransform (juce::AffineTransform::scale (scale));
-
-    auto full = juce::Rectangle<float> (0, 0, (float) kWidth, (float) kHeight);
-    g.fillAll (juce::Colour (0xff101215));
-
-    // outer chrome frame + ribbed grille faceplate
-    auto frame = full.reduced (4.0f);
-    drawChromeBezel (g, frame, 18.0f, 6.0f);
-    auto plate = frame.reduced (8.0f);
-    drawRibbedChrome (g, plate, 12.0f, 4.0f);
-
-    // screws
-    drawScrew (g, { plate.getX() + 14.0f, plate.getY() + 14.0f }, 6.0f, 0.4f);
-    drawScrew (g, { plate.getRight() - 14.0f, plate.getY() + 14.0f }, 6.0f, 1.1f);
-    drawScrew (g, { plate.getX() + 14.0f, plate.getBottom() - 14.0f }, 6.0f, 0.9f);
-    drawScrew (g, { plate.getRight() - 14.0f, plate.getBottom() - 14.0f }, 6.0f, 0.2f);
-
-    // header: smooth polished badge strip
-    auto header = juce::Rectangle<float> (220.0f, 14.0f, 560.0f, 74.0f);
-    g.setColour (juce::Colours::black.withAlpha (0.25f));
-    g.fillRoundedRectangle (header.translated (0.0f, 2.0f), 10.0f);
-    drawSmoothChrome (g, header, 10.0f);
-    g.setColour (chromeDeep);
-    g.drawRoundedRectangle (header, 10.0f, 1.2f);
-    {
-        auto titleArea = header.withTrimmedBottom (24.0f).withTrimmedTop (4.0f);
-        const auto big = juce::Font (juce::FontOptions (40.0f, juce::Font::bold | juce::Font::italic));
-        juce::GlyphArrangement ga;
-        const juce::String a = "CUZZI ", b = "BOX";
-        const float wa = juce::GlyphArrangement::getStringWidth (big, a);
-        const float wb = juce::GlyphArrangement::getStringWidth (big, b);
-        const float x = titleArea.getCentreX() - (wa + wb) * 0.5f;
-        auto ra = juce::Rectangle<float> (x, titleArea.getY(), wa + 4.0f, titleArea.getHeight());
-        auto rb = juce::Rectangle<float> (x + wa, titleArea.getY(), wb + 6.0f, titleArea.getHeight());
-        drawEngraved (g, a, ra, big, juce::Justification::centredLeft, ink);
-        g.setFont (big);
-        g.setColour (juce::Colours::white.withAlpha (0.5f));
-        g.drawText (b, rb.translated (0.0f, 1.0f), juce::Justification::centredLeft, false);
-        g.setColour (blue);
-        g.drawText (b, rb, juce::Justification::centredLeft, false);
-        auto sub = header.removeFromBottom (24.0f);
-        auto f = font (14.0f).withExtraKerningFactor (0.45f);
-        drawEngraved (g, "VOCAL ERA", sub.translated (0.0f, -3.0f), f, juce::Justification::centred, inkSoft);
-    }
-
-    // left column (mic) nameplate
-    drawNameplate (g, { 40.0f, 100.0f, 70.0f, 18.0f }, "MIC", 11.0f);
-    // ERA label next to keys
-    drawNameplate (g, { 150.0f, 278.0f, 70.0f, 20.0f }, "ERA", 12.0f);
-
-    // knob deck groove separators
-    g.setColour (juce::Colours::black.withAlpha (0.18f));
-    g.fillRect (30.0f, 442.0f, 940.0f, 1.0f);
-    g.setColour (juce::Colours::white.withAlpha (0.5f));
-    g.fillRect (30.0f, 443.0f, 940.0f, 1.0f);
-
-    // bottom bar badge
-    auto badge = juce::Rectangle<float> (712.0f, 700.0f, 250.0f, 24.0f);
-    drawNameplate (g, badge, juce::String ("CUZZI BOX  /  VOCAL ERA  v") + CUZZI_VERSION_STRING, 11.0f);
+    background = cb::ui::skin::renderPanel (backgroundScale);
 }
 
 void VocalEraEditor::paint (juce::Graphics& g)
 {
-    if (background.isValid())
-        g.drawImage (background, getLocalBounds().toFloat());
+    g.fillAll (juce::Colour (0xff060607));
+    const float sc = juce::jlimit (1.0f, 3.0f, std::ceil (g.getInternalContext().getPhysicalPixelScaleFactor() * 2.0f) / 2.0f);
+    const float want = juce::jmax (1.5f, sc);
+    if (! background.isValid() || std::abs (want - backgroundScale) > 0.01f)
+    {
+        backgroundScale = want;
+        renderBackground();
+    }
+    g.drawImage (background, getLocalBounds().toFloat());
 }

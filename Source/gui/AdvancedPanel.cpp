@@ -16,6 +16,7 @@ juce::Component* AdvancedPanel::Control::comp() const
 AdvancedPanel::AdvancedPanel (juce::AudioProcessorValueTreeState& s) : apvts (s)
 {
     using namespace pid;
+    addSection (0, "RIDE",       { { rideTarget, "TARGET" }, { rideSpeed, "SPEED" } });
     addSection (0, "MIC",        { { micProx, "PROX" }, { micColor, "COLOR" } });
     addSection (0, "TAME",       { { deessFreq, "FREQ" }, { deessRange, "RANGE" } });
     addSection (0, "SMOOTH RES", { { resDepth, "DEPTH" }, { resSpeed, "SPEED" }, { resSharp, "SHARP" } });
@@ -34,9 +35,13 @@ AdvancedPanel::AdvancedPanel (juce::AudioProcessorValueTreeState& s) : apvts (s)
     addSection (2, "SPACE",      { { spaceType, "TYPE" }, { spaceDecay, "DECAY" }, { spacePreDelay, "PRE" },
                                    { spaceDamp, "DAMP" }, { spaceDuck, "DUCK" } });
     addSection (2, "WIDTH",      { { widthMode, "MODE" }, { dblDetune, "DETUNE" }, { dblDelay, "DELAY" }, { widthLowCut, "TONE" } });
+
+    closeButton.onClick = [this] { if (onClose) onClose(); };
+    addAndMakeVisible (closeButton);
 }
 
 AdvancedPanel::~AdvancedPanel() = default;
+
 
 void AdvancedPanel::addSection (int row, const juce::String& title,
                                 std::initializer_list<std::pair<const char*, const char*>> items)
@@ -69,7 +74,8 @@ void AdvancedPanel::addSection (int row, const juce::String& title,
         {
             c->slider = std::make_unique<juce::Slider> (juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::TextBoxBelow);
             c->slider->setTextBoxStyle (juce::Slider::TextBoxBelow, false, 64, 14);
-            c->slider->setColour (juce::Slider::textBoxTextColourId, amber);
+            c->slider->setColour (juce::Slider::textBoxTextColourId, green);
+            c->slider->setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
             c->slider->setRotaryParameters (juce::degreesToRadians (-135.0f) + juce::MathConstants<float>::twoPi,
                                             juce::degreesToRadians (135.0f) + juce::MathConstants<float>::twoPi, true);
             c->slider->setTooltip (param->getName (64));
@@ -84,7 +90,8 @@ void AdvancedPanel::addSection (int row, const juce::String& title,
 void AdvancedPanel::resized()
 {
     auto area = getLocalBounds().reduced (14, 10);
-    area.removeFromTop (18); // title bar
+    closeButton.setBounds (area.getRight() - 60, area.getY(), 60, 18);
+    area.removeFromTop (22); // title bar
     const int rowH = area.getHeight() / 3;
     for (auto& row : rows)
     {
@@ -131,36 +138,39 @@ void AdvancedPanel::resized()
 void AdvancedPanel::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
-    // smoked glass panel with chrome rim
-    g.setColour (juce::Colours::black.withAlpha (0.45f));
+    // the screen glass "expands" over the whole panel
+    g.setColour (juce::Colours::black.withAlpha (0.55f));
     g.fillRoundedRectangle (r.translated (0.0f, 3.0f), 12.0f);
-    drawChromeBezel (g, r, 12.0f, 4.0f);
-    auto glass = r.reduced (6.0f);
-    juce::ColourGradient bg (juce::Colour (0xf01b1f26), glass.getX(), glass.getY(),
-                             juce::Colour (0xf007080a), glass.getX(), glass.getBottom(), false);
-    g.setGradientFill (bg);
-    g.fillRoundedRectangle (glass, 8.0f);
+    g.setColour (juce::Colour (0xff8e959e));
+    g.fillRoundedRectangle (r, 12.0f);
+    auto glass = r.reduced (4.0f);
+    g.setColour (juce::Colour (0xf5020604));
+    g.fillRoundedRectangle (glass, 9.0f);
+    juce::ColourGradient bloom (juce::Colour (0x400d2c19), glass.getCentreX(), glass.getCentreY(), juce::Colour (0x00020604), glass.getX(), glass.getY(), true);
+    g.setGradientFill (bloom);
+    g.fillRoundedRectangle (glass, 9.0f);
 
     g.setFont (font (13.0f));
-    g.setColour (blueGlow);
-    g.drawText ("ADVANCED  -  REAL CONTROLS BEHIND THE KNOBS", glass.reduced (12.0f, 4.0f).removeFromTop (18.0f),
+    g.setColour (green);
+    g.drawText ("ADVANCED  -  THE REAL CONTROLS BEHIND THE KNOBS   (ESC TO CLOSE)", glass.reduced (12.0f, 6.0f).removeFromTop (18.0f),
                 juce::Justification::centredLeft, false);
 
     for (auto& row : rows)
         for (auto& s : row)
         {
             auto a = s->area.toFloat();
-            g.setColour (juce::Colours::white.withAlpha (0.04f));
-            g.fillRoundedRectangle (a, 6.0f);
-            g.setColour (blue.withAlpha (0.45f));
-            g.drawRoundedRectangle (a, 6.0f, 1.0f);
-            g.setColour (blueGlow);
+            g.setColour (green.withAlpha (0.04f));
+            g.fillRoundedRectangle (a, 5.0f);
+            g.setColour (greenDim);
+            g.drawRoundedRectangle (a, 5.0f, 1.0f);
+            g.setColour (amber);
             g.setFont (font (11.5f));
             g.drawText (s->title, a.reduced (8.0f, 2.0f).removeFromTop (16.0f), juce::Justification::centredLeft, false);
             g.setFont (font (10.5f));
-            g.setColour (chromeLight.withAlpha (0.85f));
+            g.setColour (green.withAlpha (0.85f));
             for (auto& c : s->controls)
                 g.drawText (c->label, c->labelArea, juce::Justification::centred, false);
         }
+    drawDialGlassReflection (g, glass);
 }
 } // namespace cb::ui

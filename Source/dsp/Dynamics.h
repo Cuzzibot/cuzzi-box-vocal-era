@@ -197,26 +197,43 @@ private:
 };
 
 //==============================================================================
-// SMOOTH: compressor with two characters.
+// SMOOTH: compressor with three characters.
 //  Opto: RMS-ish detection, wide soft knee, program-dependent release that
 //        slows down the harder it works.
 //  FET:  peak detection, fast attack, tight knee, a touch of output grit.
-// The Smooth macro sweeps from "no compression" to the Advanced settings:
-// threshold and ratio move together and makeup gain follows automatically.
+//  Vox:  one-knob vocal leveller (our own design). The Smooth knob alone
+//        lowers the threshold and raises the ratio, auto makeup keeps the
+//        perceived level roughly constant, a downward expander whose threshold
+//        tracks below the compressor's cleans up breaths/room between phrases,
+//        and a soft-knee near-brickwall limiter catches what is left.
+//        Detection is RMS with a touch of peak; attack follows the crest factor
+//        (faster on spiky transients) and release slows with sustained
+//        gain reduction. Advanced threshold/ratio/times are ignored in Vox.
+// In Opto/FET the Smooth macro sweeps from "no compression" to the Advanced
+// settings: threshold and ratio move together and makeup follows.
 class Compressor
 {
 public:
+    enum Mode { Opto = 0, Fet = 1, Vox = 2 };
+
     void prepare (double sampleRate)
     {
         sr = (float) sampleRate;
         reset();
     }
 
-    void reset() noexcept { rmsState = 0.0f; grDb = 0.0f; makeupState = 1.0f; }
+    void reset() noexcept
+    {
+        rmsState = 0.0f; grDb = 0.0f; makeupState = 1.0f;
+        avgGr = 0.0f; expGrDb = 0.0f; limEnv = 0.0f; peakHold = 0.0f; activeDb = -24.0f; inEnergy = outEnergy = 0.0f;
+    }
 
-    void process (float* const* ch, int numCh, int n, float amount01, bool fet,
+    void process (float* const* ch, int numCh, int n, float amount01, int mode,
                   float thresholdDb, float ratio, float attackMs, float releaseMs) noexcept
     {
+        if (mode == Vox) { processVox (ch, numCh, n, amount01); return; }
+
+        const bool fet = mode == Fet;
         const float a = clamp01 (amount01);
         const float thr = thresholdDb * a;
         const float r = 1.0f + (ratio - 1.0f) * a;
@@ -239,17 +256,7 @@ public:
                 levelDb = 10.0f * std::log10 (rmsState + 1.0e-12f) + 3.0f;
             }
 
-            // soft-knee gain computer
-            const float over = levelDb - thr;
-            float target = 0.0f;
-            if (2.0f * over < -knee) target = 0.0f;
-            else if (2.0f * std::abs (over) <= knee)
-            {
-                const float t = over + knee * 0.5f;
-                target = (1.0f / r - 1.0f) * t * t / (2.0f * knee);
-            }
-            else target = (1.0f / r - 1.0f) * over;
-            target = -target; // positive dB of reduction
+            const float target = gainComputer (levelDb, thr, r, knee);
 
             float rel = releaseMs;
             if (! fet) rel *= 0.6f + std::min (grDb, 15.0f) / 6.0f; // program-dependent opto release
@@ -272,6 +279,113 @@ public:
     float takeMaxGrDb() noexcept { const float r = maxGr; maxGr = 0.0f; return r; }
 
 private:
+    // soft-knee downward compression curve; returns positive dB of reduction
+    static float gainComputer (float levelDb, float thr, float r, float knee) noexcept
+    {
+        const float over = levelDb - thr;
+        if (2.0f * over < -knee) return 0.0f;
+        if (2.0f * std::abs (over) <= knee)
+        {
+            const float t = over + knee * 0.5f;
+            return (1.0f - 1.0f / r) * t * t / (2.0f * knee);
+        }
+        return (1.0f - 1.0f / r) * over;
+    }
+
+    void processVox (float* const* ch, int numCh, int n, float amount01) noexcept
+    {
+        const float a = clamp01 (amount01);
+        const bool active = a > 0.0005f;
+        // one knob -> threshold, ratio, knee, expander, makeup together
+        const float thr = -6.0f - 22.0f * a;
+        const float r = 1.5f + 3.0f * a;
+        const float knee = 9.0f;
+        const float expRatio = 1.0f + 3.0f * a;           // up to 1:4 downward
+        const float expRange = 24.0f * a;                 // max dB of expansion
+
+        const float rmsK = onePoleCoeff (0.010f, sr);
+        const float peakRel = onePoleCoeff (0.050f, sr);
+        const float slowK = onePoleCoeff (1.5f, sr);
+        const float expClose = onePoleCoeff (0.060f, sr), expOpen = onePoleCoeff (0.003f, sr);
+        const float ceiling = dbToGain (-0.8f);
+        const float limRel = onePoleCoeff (0.060f, sr);
+
+        for (int i = 0; i < n; ++i)
+        {
+            float peak = 0.0f;
+            for (int c = 0; c < numCh; ++c) peak = std::max (peak, std::abs (ch[c][i]));
+
+            // RMS with a touch of peak
+            rmsState = peak * peak + rmsK * (rmsState - peak * peak);
+            peakHold = peak > peakHold ? peak : peak + peakRel * (peakHold - peak);
+            const float rmsDb = 10.0f * std::log10 (rmsState + 1.0e-12f) + 3.0f;
+            const float pkDb = gainToDb (peakHold);
+            const float levelDb = std::max (rmsDb, pkDb - 6.0f);
+
+            float target = active ? gainComputer (levelDb, thr, r, knee) : 0.0f;
+
+            // program-dependent times: spiky (high crest) => faster attack;
+            // long sustained reduction => slower release
+            const float crest = std::clamp ((pkDb - rmsDb) / 12.0f, 0.0f, 1.0f);
+            const float atkMs = lerp (22.0f, 2.0f, crest);
+
+            // long-term level of the *singing* (gaps don't drag it down) and the
+            // average gain reduction while singing -> auto makeup that keeps the
+            // perceived level roughly where it was with Smooth at zero
+            const bool singing = rmsDb > activeDb - 15.0f;
+            if (singing)
+            {
+                activeDb = rmsDb + slowK * (activeDb - rmsDb);
+                // energy in vs energy after compression (pre-makeup), while singing
+                const float gc = dbToGain (-grDb);
+                const float e = peak * peak;
+                inEnergy = e + slowK * (inEnergy - e);
+                outEnergy = e * gc * gc + slowK * (outEnergy - e * gc * gc);
+            }
+            avgGr = 10.0f * std::log10 ((inEnergy + 1.0e-12f) / (outEnergy + 1.0e-12f));
+            const float makeupDb = active ? std::clamp (avgGr, 0.0f, 24.0f) : 0.0f;
+            const float makeup = dbToGain (makeupDb);
+            const float expThr = std::min (thr - 6.0f, activeDb - 18.0f); // tracks below comp threshold and the voice
+            const float relMs = 70.0f * (1.0f + std::min (avgGr, 12.0f) / 3.0f);
+            const float k = target > grDb ? onePoleCoeff (atkMs * 0.001f, sr) : onePoleCoeff (relMs * 0.001f, sr);
+            // gated release: in the gaps the gain reduction is held, so the
+            // auto makeup never pulls the room/breaths up between phrases
+            if (! (active && rmsDb < expThr && target < grDb))
+                grDb = target + k * (grDb - target);
+
+            // downward expander below expThr
+            float expTarget = 0.0f;
+            if (active && rmsDb < expThr)
+                expTarget = std::min (expRange, (expThr - rmsDb) * (expRatio - 1.0f));
+            expGrDb = expTarget + (expTarget > expGrDb ? expClose : expOpen) * (expGrDb - expTarget);
+
+            makeupState = makeup + 0.999f * (makeupState - makeup);
+            const float g = dbToGain (-(grDb + expGrDb)) * makeupState;
+
+            // output peak for the limiter (linked)
+            float outPk = 0.0f;
+            for (int c = 0; c < numCh; ++c) outPk = std::max (outPk, std::abs (ch[c][i] * g));
+            limEnv = outPk > limEnv ? outPk : outPk + limRel * (limEnv - outPk);
+            const float limG = limEnv > ceiling ? ceiling / limEnv : 1.0f;
+
+            for (int c = 0; c < numCh; ++c)
+            {
+                float y = ch[c][i] * g * limG;
+                // soft knee into the ceiling (catches the instant-attack residue)
+                const float ay = std::abs (y), kneeStart = ceiling * 0.85f;
+                if (ay > kneeStart)
+                {
+                    const float over = (ay - kneeStart) / (ceiling - kneeStart);
+                    y = std::copysign (kneeStart + (ceiling - kneeStart) * fastTanh (over), y);
+                }
+                ch[c][i] = y;
+            }
+            maxGr = std::max (maxGr, grDb + gainToDb (1.0f / limG));
+        }
+    }
+
     float sr = 44100.0f, rmsState = 0.0f, grDb = 0.0f, maxGr = 0.0f, makeupState = 1.0f;
+    float avgGr = 0.0f, expGrDb = 0.0f, limEnv = 0.0f, peakHold = 0.0f, activeDb = -24.0f;
+    float inEnergy = 0.0f, outEnergy = 0.0f;
 };
 } // namespace cb::dsp

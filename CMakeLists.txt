@@ -60,8 +60,18 @@ set(CUZZI_SOURCES
     Source/Eras.cpp
     Source/VocalChain.cpp
     Source/gui/CuzziLookAndFeel.cpp
-    Source/gui/AmberDial.cpp
-    Source/gui/AdvancedPanel.cpp)
+    Source/gui/AdvancedPanel.cpp
+    Source/gui/DialScreens.cpp
+    Source/gui/Screens.cpp
+    Source/gui/Render.cpp
+    Source/gui/RadioSkin.cpp)
+
+# Embedded fonts (Barlow Semi Condensed: SIL OFL 1.1, Yellowtail: Apache 2.0)
+juce_add_binary_data(CuzziFonts SOURCES
+    Resources/fonts/BarlowSemiCondensed-SemiBold.ttf
+    Resources/fonts/BarlowSemiCondensed-Bold.ttf
+    Resources/fonts/Yellowtail-Regular.ttf)
+set_target_properties(CuzziFonts PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_sources(CuzziBoxVocalEra PRIVATE ${CUZZI_SOURCES})
 target_include_directories(CuzziBoxVocalEra PRIVATE Source)
@@ -79,6 +89,7 @@ target_link_libraries(CuzziBoxVocalEra
     PRIVATE
         juce::juce_audio_utils
         juce::juce_dsp
+        CuzziFonts
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
@@ -91,7 +102,7 @@ if(CUZZI_BUILD_SNAPSHOT)
     target_compile_definitions(CuzziSnapshot PRIVATE ${CUZZI_DEFINES}
         CUZZI_SNAPSHOT_BUILD=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(CuzziSnapshot PRIVATE
-        juce::juce_audio_utils juce::juce_dsp
+        juce::juce_audio_utils juce::juce_dsp CuzziFonts
         juce::juce_recommended_config_flags)
 
     juce_add_console_app(CuzziDspCheck PRODUCT_NAME "CuzziDspCheck")
@@ -100,6 +111,6 @@ if(CUZZI_BUILD_SNAPSHOT)
     target_compile_definitions(CuzziDspCheck PRIVATE ${CUZZI_DEFINES}
         CUZZI_SNAPSHOT_BUILD=1)
     target_link_libraries(CuzziDspCheck PRIVATE
-        juce::juce_audio_utils juce::juce_dsp
+        juce::juce_audio_utils juce::juce_dsp CuzziFonts
         juce::juce_recommended_config_flags)
 endif()

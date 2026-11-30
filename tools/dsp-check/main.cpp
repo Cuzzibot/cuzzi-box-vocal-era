@@ -5,9 +5,11 @@
 //  - rough CPU cost per second of stereo audio at 48 kHz
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
+#include "dsp/Rider.h"
 #include "Parameters.h"
 #include "Eras.h"
 #include "dsp/Width.h"
+#include "dsp/Dynamics.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (! (cond)) { ++failures; std::cout << "  FAIL: " << msg << std::endl; } } while (0)
@@ -192,7 +194,76 @@ int main()
         }
     }
 
-    // 5) CPU
+    // 5) VOX compressor: perceived level roughly constant across the knob,
+    //    limiter holds the ceiling, expander pulls down quiet gaps
+    {
+        const float fs = 48000.0f;
+        auto run = [&] (float amount, float& outRmsDb, float& outPeak, float& gapDb)
+        {
+            cb::dsp::Compressor c;
+            c.prepare (fs);
+            juce::Random r (3);
+            std::vector<float> L (256), R (256);
+            double acc = 0.0, gapAcc = 0.0; long cnt = 0, gapCnt = 0; outPeak = 0.0f;
+            for (int b = 0; b < 1500; ++b)
+            {
+                const bool gap = (b / 60) % 4 == 3;             // phrase gaps (quiet room noise)
+                const float env = gap ? 0.004f : (0.12f + 0.25f * std::abs (std::sin ((float) b * 0.05f)));
+                for (int i = 0; i < 256; ++i)
+                {
+                    const float t = (float) (b * 256 + i) / fs;
+                    float s = env * (std::sin (2.0f * juce::MathConstants<float>::pi * 200.0f * t)
+                                     + 0.5f * std::sin (2.0f * juce::MathConstants<float>::pi * 600.0f * t));
+                    if (! gap && i % 97 == 0) s *= 2.5f;          // transients
+                    s += gap ? 0.003f * (r.nextFloat() * 2.0f - 1.0f) : 0.0f;
+                    L[(size_t) i] = s; R[(size_t) i] = s;
+                }
+                float* chs[2] = { L.data(), R.data() };
+                c.process (chs, 2, 256, amount, cb::dsp::Compressor::Vox, -24.0f, 4.0f, 10.0f, 150.0f);
+                if (b > 100)
+                    for (int i = 0; i < 256; ++i)
+                    {
+                        const double v = L[(size_t) i];
+                        outPeak = std::max (outPeak, (float) std::abs (v));
+                        if (gap) { gapAcc += v * v; ++gapCnt; } else { acc += v * v; ++cnt; }
+                    }
+            }
+            outRmsDb = (float) (10.0 * std::log10 (acc / (double) cnt));
+            gapDb = (float) (10.0 * std::log10 (gapAcc / (double) gapCnt + 1e-20));
+        };
+        float r0, p0, g0, r1, p1, g1, r2, p2, g2;
+        run (0.0f, r0, p0, g0);
+        run (0.5f, r1, p1, g1);
+        run (1.0f, r2, p2, g2);
+        std::cout << "Vox: phrase RMS " << r0 << " / " << r1 << " / " << r2 << " dB (Smooth 0/50/100%), peak "
+                  << p0 << " / " << p1 << " / " << p2 << ", gap level " << g0 << " / " << g1 << " / " << g2 << " dB" << std::endl;
+        CHECK (std::abs (r1 - r0) < 3.0f && std::abs (r2 - r0) < 3.0f, "Vox perceived level not held");
+        CHECK (p2 <= 0.92f, "Vox limiter over ceiling");
+        CHECK (g2 < g0 - 3.0f, "Vox expander not reducing gaps");
+    }
+
+    // 5b) RIDE: a quiet steady vocal gets ridden up toward the target, within range
+    {
+        cb::dsp::Rider rd;
+        rd.prepare (48000.0);
+        std::vector<float> L (256), R (256);
+        float lastDb = 0.0f;
+        for (int b = 0; b < 1200; ++b)
+        {
+            for (int i = 0; i < 256; ++i)
+            {
+                const float s = 0.0316f * std::sin (2.0f * juce::MathConstants<float>::pi * 220.0f * (float) (b * 256 + i) / 48000.0f); // ~-33 dB RMS
+                L[(size_t) i] = s; R[(size_t) i] = s;
+            }
+            float* chs[2] = { L.data(), R.data() };
+            rd.process (chs, 2, 256, 1.0f, -18.0f, 0.5f);
+            lastDb = rd.getGainDb();
+        }
+        std::cout << "Ride: -33 dB RMS input, target -18, range 12 -> gain " << lastDb << " dB" << std::endl;
+        CHECK (lastDb > 10.0f && lastDb <= 12.01f, "Ride not riding up within range");
+    }
+
+    // 6) CPU
     {
         VocalEraProcessor p;
         p.prepareToPlay (48000.0, 256);

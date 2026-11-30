@@ -13,6 +13,31 @@ juce::StringArray widthModeNames()
     return { "Micro Shift", "Doubler", "Wide" };
 }
 
+juce::StringArray tuneKeyNames()
+{
+    return { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+}
+
+juce::StringArray tuneScaleNames()
+{
+    return { "Major", "Minor", "Harmonic Minor", "Major Pent", "Minor Pent", "Dorian", "Phrygian", "Chromatic" };
+}
+
+int tuneScaleMask (int key, int scale)
+{
+    static const int intervals[8][8] = {
+        { 0, 2, 4, 5, 7, 9, 11, -1 }, { 0, 2, 3, 5, 7, 8, 10, -1 }, { 0, 2, 3, 5, 7, 8, 11, -1 },
+        { 0, 2, 4, 7, 9, -1, -1, -1 }, { 0, 3, 5, 7, 10, -1, -1, -1 }, { 0, 2, 3, 5, 7, 9, 10, -1 },
+        { 0, 1, 3, 5, 7, 8, 10, -1 },  { -2, -1, -1, -1, -1, -1, -1, -1 } };
+    scale = juce::jlimit (0, 7, scale);
+    key = juce::jlimit (0, 11, key);
+    if (intervals[scale][0] == -2) return 0xFFF;
+    int mask = 0;
+    for (int i : intervals[scale])
+        if (i >= 0) mask |= 1 << ((key + i) % 12);
+    return mask;
+}
+
 juce::StringArray echoNoteNames()
 {
     return { "1/2", "1/4 D", "1/4", "1/4 T", "1/8 D", "1/8", "1/8 T", "1/16" };
@@ -82,11 +107,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         std::make_unique<APF> (id (pid::echo), "Echo", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 15.0f, pctAttr()),
         std::make_unique<APF> (id (pid::space), "Space", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 25.0f, pctAttr()),
         std::make_unique<APF> (id (pid::width), "Width", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 35.0f, pctAttr()),
+        std::make_unique<APF> (id (pid::ride), "Ride", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 35.0f, pctAttr()),
+        std::make_unique<APF> (id (pid::toneTilt), "Tone", juce::NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f, pctAttr()),
         std::make_unique<APF> (id (pid::mix), "Mix", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pctAttr()),
         std::make_unique<APF> (id (pid::output), "Output", juce::NormalisableRange<float> (-24.0f, 12.0f, 0.01f), 0.0f, withUnit ("dB")),
         std::make_unique<APB> (id (pid::bypass), "Bypass", false));
 
     // ---- Advanced: per-stage controls ----------------------------------------
+    addGroup ("ride", "Ride",
+        std::make_unique<APF> (id (pid::rideTarget), "Ride Target", juce::NormalisableRange<float> (-30.0f, -6.0f, 0.1f), -18.0f, withUnit ("dB")),
+        std::make_unique<APF> (id (pid::rideSpeed), "Ride Speed", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pctAttr()));
+
     addGroup ("mic", "Mic",
         std::make_unique<APF> (id (pid::micProx), "Mic Proximity", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pctAttr()),
         std::make_unique<APF> (id (pid::micColor), "Mic Color", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pctAttr()));
@@ -101,7 +132,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         std::make_unique<APF> (id (pid::resSharp), "Res Sharpness", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pctAttr()));
 
     addGroup ("comp", "Compressor",
-        std::make_unique<APC> (id (pid::compMode), "Comp Mode", juce::StringArray { "Opto", "FET" }, 0),
+        std::make_unique<APC> (id (pid::compMode), "Comp Mode", juce::StringArray { "Opto", "FET", "Vox" }, 0),
         std::make_unique<APF> (id (pid::compThresh), "Comp Threshold", juce::NormalisableRange<float> (-48.0f, 0.0f, 0.1f), -24.0f, withUnit ("dB")),
         std::make_unique<APF> (id (pid::compRatio), "Comp Ratio", skewed (1.0f, 20.0f, 4.0f, 0.01f), 4.0f, withUnit (":1")),
         std::make_unique<APF> (id (pid::compAttack), "Comp Attack", skewed (0.05f, 100.0f, 8.0f, 0.01f), 10.0f, withUnit ("ms", 2)),
@@ -150,6 +181,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         std::make_unique<APF> (id (pid::dblDetune), "Width Detune", juce::NormalisableRange<float> (0.0f, 25.0f, 0.1f), 9.0f, withUnit ("ct")),
         std::make_unique<APF> (id (pid::dblDelay), "Width Delay", juce::NormalisableRange<float> (2.0f, 30.0f, 0.1f), 12.0f, withUnit ("ms")),
         std::make_unique<APF> (id (pid::widthLowCut), "Width Low Cut", skewed (60.0f, 1200.0f, 300.0f, 1.0f), 250.0f, hzAttr()));
+
+    addGroup ("tune", "Tune",
+        std::make_unique<APB> (id (pid::tuneOn), "Tune On", false),
+        std::make_unique<APC> (id (pid::tuneKey), "Tune Key", tuneKeyNames(), 0),
+        std::make_unique<APC> (id (pid::tuneScale), "Tune Scale", tuneScaleNames(), 1),
+        std::make_unique<APF> (id (pid::tuneSpeed), "Tune Speed", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pctAttr()),
+        std::make_unique<APF> (id (pid::tuneHumanize), "Tune Humanize", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 20.0f, pctAttr()));
 
     return layout;
 }

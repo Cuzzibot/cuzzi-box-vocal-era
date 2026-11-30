@@ -13,6 +13,7 @@
 #include "dsp/TapeEcho.h"
 #include "dsp/Space.h"
 #include "dsp/Width.h"
+#include "dsp/Rider.h"
 
 namespace cb
 {
@@ -20,10 +21,11 @@ namespace cb
 struct ChainParams
 {
     float inTrimDb = 0.0f;
+    float ride = 0.35f, rideTarget = -18.0f, rideSpeed = 0.5f;
     int   mic = 0;      float micProx = 0.5f, micColor = 0.5f;
     float tame = 0.3f,  deessFreq = 6500.0f, deessRange = 10.0f;
     float smoothRes = 0.25f, resDepth = 8.0f, resSpeed = 0.5f, resSharp = 0.5f;
-    float smooth = 0.4f; bool compFet = false;
+    float smooth = 0.4f; int compMode = 0; // 0 Opto, 1 FET, 2 Vox
     float compThresh = -24.0f, compRatio = 4.0f, compAttack = 10.0f, compRelease = 150.0f;
     float drive = 0.25f; int satMode = 0; float satMaxDrive = 24.0f, satBias = 0.3f;
     dsp::ToneParams tone;
@@ -38,11 +40,11 @@ struct ChainParams
 
 struct ChainMeters
 {
-    float inPeak = 0.0f, outPeak = 0.0f, compGrDb = 0.0f, deessGrDb = 0.0f, resCutDb = 0.0f;
+    float inPeak = 0.0f, outPeak = 0.0f, compGrDb = 0.0f, deessGrDb = 0.0f, resCutDb = 0.0f, rideDb = 0.0f;
 };
 
 // The whole Vocal Era signal path. Order (phase 1):
-//  input trim -> [pitch slot, phase 2] -> mic model -> Tame (de-ess)
+//  input trim -> [pitch slot, phase 2] -> Ride (vocal rider) -> mic model -> Tame (de-ess)
 //  -> Smooth Res (resonance tamer) -> Smooth (comp) -> Drive (4x OS sat)
 //  -> Tone/EQ -> Echo (ducked) -> Space (ducked) -> Width (micro-shift /
 //  doubler / wide) -> Mix -> Output
@@ -62,6 +64,7 @@ private:
     int maxBlock = 512, numCh = 2, latency = 0;
 
     dsp::PitchSlot pitch;
+    dsp::Rider rider;
     dsp::MicModel mic;
     dsp::DeEsser deesser;
     dsp::ResonanceTamer res;

@@ -23,7 +23,12 @@ namespace cb::pid
     inline constexpr const char* echo      = "echo";
     inline constexpr const char* space     = "space";
     inline constexpr const char* width     = "width";
+    inline constexpr const char* ride      = "ride";      // vocal rider amount
+    inline constexpr const char* toneTilt  = "toneTilt";  // TONE knob: dark <-> bright tilt
 
+    // Advanced: rider
+    inline constexpr const char* rideTarget = "rideTarget";
+    inline constexpr const char* rideSpeed  = "rideSpeed";
     // Advanced: mic
     inline constexpr const char* micProx  = "micProx";
     inline constexpr const char* micColor = "micColor";
@@ -79,6 +84,12 @@ namespace cb::pid
     inline constexpr const char* dblDelay    = "dblDelay";    // Width Delay (ms)
     inline constexpr const char* dblDetune   = "dblDetune";   // Width Detune (cents)
     inline constexpr const char* widthLowCut = "widthLowCut"; // Width Tone / low-cut on the wet (Hz)
+    // Tune (phase 2 DSP; parameters + UI exist now so sessions keep the settings)
+    inline constexpr const char* tuneOn       = "tuneOn";
+    inline constexpr const char* tuneKey      = "tuneKey";
+    inline constexpr const char* tuneScale    = "tuneScale";
+    inline constexpr const char* tuneSpeed    = "tuneSpeed";
+    inline constexpr const char* tuneHumanize = "tuneHumanize";
 }
 
 namespace cb
@@ -86,6 +97,9 @@ namespace cb
     juce::StringArray micNames();
     juce::StringArray echoNoteNames();
     juce::StringArray widthModeNames();
+    juce::StringArray tuneKeyNames();
+    juce::StringArray tuneScaleNames();
+    int tuneScaleMask (int keyIndex, int scaleIndex); // 12-bit pitch-class mask (bit 0 = C)
     float echoNoteBeats (int index); // length of the note in quarter-note beats
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

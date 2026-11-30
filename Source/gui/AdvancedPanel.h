@@ -16,8 +16,10 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    std::function<void()> onClose;
 
 private:
+    juce::TextButton closeButton { "CLOSE" };
     struct Control
     {
         juce::String paramId, label;

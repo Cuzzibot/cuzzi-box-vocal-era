@@ -9,7 +9,7 @@ using namespace pid;
 
 // Mic index: 0 Vintage Tube Condenser, 1 Ribbon, 2 70s Dynamic,
 //            3 Broadcast Dynamic, 4 Modern Bright Condenser, 5 Phone
-// compMode: 0 Opto, 1 FET.  satMode: 0 Tape, 1 Tube, 2 Console.
+// compMode: 0 Opto, 1 FET, 2 Vox.  satMode: 0 Tape, 1 Tube, 2 Console.
 // spaceType: 0 Plate, 1 Spring.  widthMode: 0 Micro Shift, 1 Doubler, 2 Wide.
 // echoNote: 0 1/2, 1 1/4D, 2 1/4, 3 1/4T, 4 1/8D, 5 1/8, 6 1/8T, 7 1/16
 
@@ -29,6 +29,7 @@ const EraSetting kKingston[] = {
     { space, 35 }, { spaceType, 1 }, { spaceDecay, 2.2f }, { spacePreDelay, 10 }, { spaceDamp, 55 }, { spaceDuck, 20 },
     { width, 15 }, { widthMode, 1 }, { dblDelay, 18 }, { dblDetune, 5 }, { widthLowCut, 200 },
     { mix, 100 }, { output, 0 },
+    { ride, 20 }, { rideTarget, -18 }, { rideSpeed, 50 }, { toneTilt, -20 },
 };
 
 // 80s SOUL - tube condenser, smooth opto, silky plate, polished but warm.
@@ -46,6 +47,7 @@ const EraSetting kSoul[] = {
     { space, 40 }, { spaceType, 0 }, { spaceDecay, 2.6f }, { spacePreDelay, 30 }, { spaceDamp, 40 }, { spaceDuck, 30 },
     { width, 35 }, { widthMode, 1 }, { dblDelay, 14 }, { dblDetune, 7 }, { widthLowCut, 220 },
     { mix, 100 }, { output, 0 },
+    { ride, 30 }, { rideTarget, -18 }, { rideSpeed, 50 }, { toneTilt, 0 },
 };
 
 // 90s R&B - tube condenser, console glue, more air, stacked-vocal width.
@@ -63,6 +65,7 @@ const EraSetting kRnb[] = {
     { space, 35 }, { spaceType, 0 }, { spaceDecay, 1.8f }, { spacePreDelay, 25 }, { spaceDamp, 35 }, { spaceDuck, 35 },
     { width, 45 }, { widthMode, 0 }, { dblDelay, 12 }, { dblDetune, 9 }, { widthLowCut, 250 },
     { mix, 100 }, { output, 0 },
+    { ride, 40 }, { rideTarget, -18 }, { rideSpeed, 50 }, { toneTilt, 10 },
 };
 
 // 2000s NEPTUNES/TIMBALAND lane - bright condenser, punchy FET, dry and tight
@@ -71,7 +74,7 @@ const EraSetting kTwoK[] = {
     { mic, 4 }, { micProx, 40 }, { micColor, 35 },
     { tame, 45 }, { deessFreq, 7500 }, { deessRange, 12 },
     { smoothRes, 35 }, { resDepth, 8 }, { resSpeed, 60 }, { resSharp, 60 },
-    { smooth, 65 }, { compMode, 1 }, { compThresh, -26 }, { compRatio, 6 }, { compAttack, 3 }, { compRelease, 80 },
+    { smooth, 65 }, { compMode, 2 }, { compThresh, -26 }, { compRatio, 6 }, { compAttack, 3 }, { compRelease, 80 },
     { drive, 30 }, { satMode, 2 }, { satMaxDrive, 18 }, { satBias, 20 },
     { hpf, 100 }, { warmth, 0 }, { warmFreq, 180 }, { presence, 35 }, { presFreq, 5000 }, { air, 45 }, { airFreq, 13000 },
     { eq1Freq, 120 }, { eq1Gain, 0 }, { eq2Freq, 300 }, { eq2Gain, -2 }, { eq2Q, 1.2f },
@@ -81,6 +84,7 @@ const EraSetting kTwoK[] = {
     { space, 15 }, { spaceType, 0 }, { spaceDecay, 0.9f }, { spacePreDelay, 15 }, { spaceDamp, 25 }, { spaceDuck, 40 },
     { width, 55 }, { widthMode, 0 }, { dblDelay, 9 }, { dblDetune, 11 }, { widthLowCut, 300 },
     { mix, 100 }, { output, 0 },
+    { ride, 45 }, { rideTarget, -18 }, { rideSpeed, 50 }, { toneTilt, 20 },
 };
 
 // MODERN TRAP lane - bright condenser slammed by FET, saturated, very airy,
@@ -89,7 +93,7 @@ const EraSetting kTrap[] = {
     { mic, 4 }, { micProx, 55 }, { micColor, 40 },
     { tame, 55 }, { deessFreq, 7500 }, { deessRange, 14 },
     { smoothRes, 45 }, { resDepth, 10 }, { resSpeed, 70 }, { resSharp, 65 },
-    { smooth, 75 }, { compMode, 1 }, { compThresh, -30 }, { compRatio, 8 }, { compAttack, 1 }, { compRelease, 60 },
+    { smooth, 75 }, { compMode, 2 }, { compThresh, -30 }, { compRatio, 8 }, { compAttack, 1 }, { compRelease, 60 },
     { drive, 45 }, { satMode, 1 }, { satMaxDrive, 24 }, { satBias, 40 },
     { hpf, 120 }, { warmth, -10 }, { warmFreq, 180 }, { presence, 30 }, { presFreq, 4500 }, { air, 55 }, { airFreq, 14000 },
     { eq1Freq, 120 }, { eq1Gain, 0 }, { eq2Freq, 300 }, { eq2Gain, -2.5f }, { eq2Q, 1.4f },
@@ -99,6 +103,7 @@ const EraSetting kTrap[] = {
     { space, 25 }, { spaceType, 0 }, { spaceDecay, 1.4f }, { spacePreDelay, 20 }, { spaceDamp, 30 }, { spaceDuck, 60 },
     { width, 60 }, { widthMode, 0 }, { dblDelay, 11 }, { dblDetune, 13 }, { widthLowCut, 320 },
     { mix, 100 }, { output, -1 },
+    { ride, 50 }, { rideTarget, -18 }, { rideSpeed, 50 }, { toneTilt, 25 },
 };
 
 template <size_t N>

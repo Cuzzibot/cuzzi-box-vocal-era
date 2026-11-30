@@ -17,9 +17,11 @@ namespace colours
     inline const juce::Colour inkSoft     { 0xff3a4049 };
     inline const juce::Colour blue        { 0xff1f7cff };
     inline const juce::Colour blueGlow    { 0xff62b0ff };
-    inline const juce::Colour amber       { 0xffffb03a };
+    inline const juce::Colour amber       { 0xffffc451 };
     inline const juce::Colour amberDim    { 0xff8a5512 };
     inline const juce::Colour glassDark   { 0xff121417 };
+    inline const juce::Colour green       { 0xff8dffa6 };
+    inline const juce::Colour greenDim    { 0xff2c7444 };
 }
 
 juce::Font font (float height, bool bold = true);
@@ -32,6 +34,11 @@ void drawScrew (juce::Graphics&, juce::Point<float> centre, float radius, float 
 void drawEngraved (juce::Graphics&, const juce::String& text, juce::Rectangle<float> area,
                    const juce::Font& f, juce::Justification j, juce::Colour ink = colours::ink);
 void drawNameplate (juce::Graphics&, juce::Rectangle<float> area, const juce::String& text, float textHeight);
+// Recessed radio dial: chrome bezel + glass with a soft green-and-amber backlight.
+// Returns the glass area.
+juce::Rectangle<float> drawDialWindow (juce::Graphics&, juce::Rectangle<float> area);
+void drawDialGlassReflection (juce::Graphics&, juce::Rectangle<float> glass);
+void drawRecessedChannel (juce::Graphics&, juce::Rectangle<float> area, float corner);
 
 class CuzziLookAndFeel : public juce::LookAndFeel_V4
 {
@@ -54,6 +61,7 @@ public:
     juce::Font getSliderPopupFont (juce::Slider&) override { return font (13.0f); }
     void drawBubble (juce::Graphics&, juce::BubbleComponent&, const juce::Point<float>& tip, const juce::Rectangle<float>& body) override;
     void drawPopupMenuBackground (juce::Graphics&, int w, int h) override;
+    juce::Label* createSliderTextBox (juce::Slider&) override;
 
     // The big bulb knob, reusable for static renders
     static void drawBulbKnob (juce::Graphics&, juce::Rectangle<float> bounds, float pos, float startAngle,

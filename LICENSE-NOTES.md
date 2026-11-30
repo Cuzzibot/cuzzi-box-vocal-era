@@ -73,3 +73,12 @@ OV/EV code-signing certificate for the installer.
 Until a commercial JUCE licence is in place, any distributed binary must be
 AGPLv3 with source. Once licensed commercially, add a proprietary EULA for
 customers.
+
+## Fonts (embedded)
+* Barlow Semi Condensed (SemiBold, Bold) - SIL Open Font License 1.1,
+  `Resources/fonts/OFL-Barlow.txt`. Embedding in a commercial plug-in is fine;
+  the font may not be sold on its own.
+* Yellowtail - Apache License 2.0, `Resources/fonts/LICENSE-Yellowtail.txt`.
+  Keep the license text with distributions.
+* The "Cuzzi Box" nameplate is that font rendered through our own chrome
+  shader; it is not copied from any mockup or third-party logo.

@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "VocalChain.h"
+#include "dsp/UiSounds.h"
 
 class VocalEraProcessor : public juce::AudioProcessor
 {
@@ -48,12 +49,22 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
 
+    // UI sounds (procedural). Played into the output only while the host
+    // transport is stopped. The on/off switch is a global user setting.
+    void triggerUiSound (cb::dsp::UiSounds::Type t) noexcept { if (uiSoundsEnabled.load()) uiSounds.trigger (t); }
+    bool getUiSoundsEnabled() const noexcept { return uiSoundsEnabled.load(); }
+    void setUiSoundsEnabled (bool shouldBeOn); // message thread, persists globally
+
+    // Tune note mask (12 bits, bit 0 = C) - stored with the session. Message thread.
+    int getTuneNoteMask() const;
+    void setTuneNoteMask (int mask);
+
     // GUI meters / readouts (written by audio thread, read by GUI)
     struct Meters
     {
         std::atomic<float> inPeak { 0.0f }, outPeak { 0.0f }, compGrDb { 0.0f },
-                           deessGrDb { 0.0f }, resCutDb { 0.0f }, bpm { 120.0f }, echoMs { 375.0f };
-        std::atomic<bool> hostHasTempo { false };
+                           deessGrDb { 0.0f }, resCutDb { 0.0f }, rideDb { 0.0f }, bpm { 120.0f }, echoMs { 375.0f };
+        std::atomic<bool> hostHasTempo { false }, hostPlaying { false };
     } meters;
 
 private:
@@ -61,6 +72,9 @@ private:
     float getP (std::atomic<float>* p) const noexcept { return p->load (std::memory_order_relaxed); }
 
     cb::VocalChain chain;
+    cb::dsp::UiSounds uiSounds;
+    std::atomic<bool> uiSoundsEnabled { true };
+    std::unique_ptr<juce::PropertiesFile> globalSettings;
     cb::ChainParams params;
     std::atomic<int> currentEra { 2 };
     juce::AudioProcessorParameter* bypassParam = nullptr;
@@ -79,7 +93,8 @@ private:
             *eq1Freq, *eq1Gain, *eq2Freq, *eq2Gain, *eq2Q, *eq3Freq, *eq3Gain, *eq3Q, *eq4Freq, *eq4Gain,
             *echoSync, *echoNote, *echoTime, *echoFeedback, *echoLowCut, *echoHighCut, *echoWow, *echoDuck,
             *spaceType, *spaceDecay, *spacePreDelay, *spaceDamp, *spaceDuck,
-            *dblDelay, *dblDetune, *widthMode, *widthLowCut;
+            *dblDelay, *dblDetune, *widthMode, *widthLowCut,
+            *ride, *rideTarget, *rideSpeed, *toneTilt;
     } raw {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalEraProcessor)

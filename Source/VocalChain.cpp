@@ -9,6 +9,7 @@ void VocalChain::prepare (double sampleRate, int maxBlockSize, int numChannels)
     numCh = juce::jlimit (1, 2, numChannels);
 
     pitch.prepare (sr, maxBlock);
+    rider.prepare (sr);
     mic.prepare (sr);
     deesser.prepare (sr);
     res.prepare (sr);
@@ -37,7 +38,7 @@ void VocalChain::prepare (double sampleRate, int maxBlockSize, int numChannels)
 
 void VocalChain::reset()
 {
-    pitch.reset(); mic.reset(); deesser.reset(); res.reset(); comp.reset(); sat.reset();
+    pitch.reset(); rider.reset(); mic.reset(); deesser.reset(); res.reset(); comp.reset(); sat.reset();
     tone.reset(); duckKey.reset(); echo.reset(); space.reset(); width.reset();
     for (auto& d : dryLine) d.reset();
     dryBuf.clear(); fxIn.clear(); echoBuf.clear();
@@ -79,6 +80,10 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
     // 2) pitch correction slot (phase 2; pass-through for now)
     pitch.process (ch, nc, n);
 
+    // 2b) Ride (vocal rider)
+    rider.process (ch, nc, n, p.ride, p.rideTarget, p.rideSpeed);
+    meters.rideDb = rider.getGainDb();
+
     // 3) mic character
     mic.process (ch, nc, n, p.mic, p.micProx, p.micColor);
 
@@ -89,7 +94,7 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
     res.process (ch, nc, n, p.smoothRes, p.resDepth, p.resSpeed, p.resSharp);
 
     // 6) Smooth (compressor)
-    comp.process (ch, nc, n, p.smooth, p.compFet, p.compThresh, p.compRatio, p.compAttack, p.compRelease);
+    comp.process (ch, nc, n, p.smooth, p.compMode, p.compThresh, p.compRatio, p.compAttack, p.compRelease);
 
     // 7) Drive (oversampled saturation)
     {

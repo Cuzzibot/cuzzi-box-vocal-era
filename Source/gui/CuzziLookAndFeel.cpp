@@ -1,4 +1,6 @@
 #include "CuzziLookAndFeel.h"
+#include "RadioSkin.h"
+#include "Render.h"
 
 namespace cb::ui
 {
@@ -6,7 +8,7 @@ using namespace colours;
 
 juce::Font font (float height, bool bold)
 {
-    return juce::Font (juce::FontOptions (height, bold ? juce::Font::bold : juce::Font::plain));
+    return skin::ui (height, bold);
 }
 
 void drawSmoothChrome (juce::Graphics& g, juce::Rectangle<float> r, float corner)
@@ -116,275 +118,268 @@ void drawNameplate (juce::Graphics& g, juce::Rectangle<float> r, const juce::Str
     drawEngraved (g, text, r, font (th), juce::Justification::centred);
 }
 
-//==============================================================================
-CuzziLookAndFeel::CuzziLookAndFeel()
+juce::Rectangle<float> drawDialWindow (juce::Graphics& g, juce::Rectangle<float> r)
 {
-    setColour (juce::Slider::textBoxTextColourId, ink);
-    setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
-    setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
-    setColour (juce::Label::textColourId, ink);
-    setColour (juce::ComboBox::textColourId, ink);
-    setColour (juce::ComboBox::arrowColourId, ink);
-    setColour (juce::PopupMenu::backgroundColourId, glassDark);
-    setColour (juce::PopupMenu::textColourId, chromeLight);
-    setColour (juce::PopupMenu::highlightedBackgroundColourId, blue);
-    setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
-    setColour (juce::TextButton::textColourOffId, ink);
-    setColour (juce::TextButton::textColourOnId, juce::Colours::white);
-    setColour (juce::ToggleButton::textColourId, ink);
-    setColour (juce::BubbleComponent::backgroundColourId, glassDark);
-    setColour (juce::BubbleComponent::outlineColourId, blue);
-    setColour (juce::TooltipWindow::backgroundColourId, glassDark);
-    setColour (juce::TooltipWindow::textColourId, chromeLight);
+    skin::drawGlass (g, r);
+    return r;
 }
 
-void CuzziLookAndFeel::drawBulbKnob (juce::Graphics& g, juce::Rectangle<float> bounds, float pos, float startAngle,
-                                     float endAngle, bool bipolar, bool enabled, bool small)
+void drawDialGlassReflection (juce::Graphics& g, juce::Rectangle<float> glass)
 {
-    const float size = juce::jmin (bounds.getWidth(), bounds.getHeight());
-    auto r = juce::Rectangle<float> (size, size).withCentre (bounds.getCentre());
-    const auto c = r.getCentre();
-    const float outerR = size * 0.5f;
-    const float arcR = outerR - (small ? 2.5f : 3.5f);
-    const float collarR = outerR * (small ? 0.78f : 0.80f);
-    const float bulbR = collarR * 0.80f;
-    const float angle = startAngle + pos * (endAngle - startAngle);
-    const float arcW = small ? 2.5f : 3.5f;
+    skin::drawGlassOverlay (g, glass);
+}
+void drawRecessedChannel (juce::Graphics& g, juce::Rectangle<float> r, float corner)
+{
+    drawChromeBezel (g, r, corner, 3.0f);
+    auto in = r.reduced (4.0f);
+    juce::ColourGradient cg (juce::Colour (0xff050506), in.getX(), in.getY(), juce::Colour (0xff2a2e34), in.getX(), in.getBottom(), false);
+    g.setGradientFill (cg);
+    g.fillRoundedRectangle (in, juce::jmax (1.0f, corner - 3.0f));
+}
 
-    // LED arc track (recessed) + blue value arc
-    juce::Path track;
-    track.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
-    g.setColour (juce::Colours::black.withAlpha (0.45f));
-    g.strokePath (track, juce::PathStrokeType (arcW + 1.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    g.setColour (juce::Colour (0xff0b1830));
-    g.strokePath (track, juce::PathStrokeType (arcW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+//==============================================================================
+using namespace skin;
 
-    const float from = bipolar ? (startAngle + endAngle) * 0.5f : startAngle;
-    if (enabled && std::abs (angle - from) > 0.01f)
+CuzziLookAndFeel::CuzziLookAndFeel()
+{
+    setColour (juce::Slider::textBoxTextColourId, col::phosphor);
+    setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    setColour (juce::Slider::textBoxBackgroundColourId, juce::Colours::transparentBlack);
+    setColour (juce::Slider::textBoxHighlightColourId, col::phosphorDim);
+    setColour (juce::TextEditor::textColourId, col::phosphor);
+    setColour (juce::TextEditor::highlightColourId, col::phosphorDim);
+    setColour (juce::CaretComponent::caretColourId, col::phosphor);
+    setColour (juce::Label::textColourId, col::phosphor);
+    setColour (juce::ComboBox::textColourId, col::phosphor);
+    setColour (juce::ComboBox::arrowColourId, col::phosphor);
+    setColour (juce::PopupMenu::backgroundColourId, juce::Colour (0xff030a06));
+    setColour (juce::PopupMenu::textColourId, col::phosphor);
+    setColour (juce::PopupMenu::highlightedBackgroundColourId, col::phosphorDim);
+    setColour (juce::PopupMenu::highlightedTextColourId, juce::Colours::white);
+    setColour (juce::TextButton::textColourOffId, col::phosphor);
+    setColour (juce::TextButton::textColourOnId, col::phosphor);
+    setColour (juce::ToggleButton::textColourId, col::phosphor);
+    setColour (juce::BubbleComponent::backgroundColourId, juce::Colour (0xf0030a06));
+    setColour (juce::BubbleComponent::outlineColourId, col::phosphorDim);
+    setColour (juce::TooltipWindow::backgroundColourId, juce::Colour (0xf0030a06));
+    setColour (juce::TooltipWindow::textColourId, col::phosphor);
+    setColour (juce::TooltipWindow::outlineColourId, col::phosphorDim);
+}
+
+namespace
+{
+    float uiScale (juce::Graphics& g)
     {
-        juce::Path val;
-        val.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, juce::jmin (from, angle), juce::jmax (from, angle), true);
-        g.setColour (blueGlow.withAlpha (0.35f));
-        g.strokePath (val, juce::PathStrokeType (arcW + 3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour (blue.brighter (0.25f));
-        g.strokePath (val, juce::PathStrokeType (arcW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        return juce::jlimit (1.0f, 3.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
     }
+}
 
-    // drop shadow
-    auto collar = juce::Rectangle<float> (collarR * 2.0f, collarR * 2.0f).withCentre (c);
-    g.setColour (juce::Colours::black.withAlpha (0.35f));
-    g.fillEllipse (collar.translated (0.0f, size * 0.035f).expanded (size * 0.02f));
+// rendered hardware knob (big bakelite macro or small deck knob)
+void CuzziLookAndFeel::drawBulbKnob (juce::Graphics& g, juce::Rectangle<float> bounds, float pos, float startAngle,
+                                     float endAngle, bool, bool enabled, bool small)
+{
+    const float d = juce::jmin (bounds.getWidth(), bounds.getHeight()) - 4.0f;
+    const auto kc = bounds.getCentre();
+    const float sc = juce::jmax (2.0f, uiScale (g));
+    const auto& img = render::knob (d, ! small, sc);
+    const float drawD = (float) img.getWidth() / sc;
+    g.setOpacity (enabled ? 1.0f : 0.5f);
+    g.drawImage (img, juce::Rectangle<float> (drawD, drawD).withCentre (kc));
+    g.setOpacity (1.0f);
 
-    // chrome collar (cone of polished metal)
-    {
-        juce::ColourGradient cg (chromeHi, collar.getX(), collar.getY(), chromeDeep, collar.getRight(), collar.getBottom(), false);
-        cg.addColour (0.3, chromeLight);
-        cg.addColour (0.55, chromeMid);
-        cg.addColour (0.75, chromeHi.withAlpha (0.9f));
-        g.setGradientFill (cg);
-        g.fillEllipse (collar);
-        // knurled ring
-        const int teeth = small ? 28 : 48;
-        for (int i = 0; i < teeth; ++i)
-        {
-            const float a = juce::MathConstants<float>::twoPi * (float) i / (float) teeth;
-            const auto p1 = c.getPointOnCircumference (collarR * 0.93f, a);
-            const auto p2 = c.getPointOnCircumference (collarR * 0.995f, a);
-            g.setColour (juce::Colours::black.withAlpha (0.18f));
-            g.drawLine ({ p1, p2 }, 1.0f);
-        }
-        g.setColour (juce::Colours::black.withAlpha (0.5f));
-        g.drawEllipse (collar, 0.8f);
-    }
-
-    // glossy black bulb
-    auto bulb = juce::Rectangle<float> (bulbR * 2.0f, bulbR * 2.0f).withCentre (c);
-    {
-        juce::ColourGradient bg (juce::Colour (0xff5a606a), bulb.getX() + bulb.getWidth() * 0.32f, bulb.getY() + bulb.getHeight() * 0.25f,
-                                 juce::Colour (0xff050608), bulb.getRight(), bulb.getBottom(), true);
-        bg.addColour (0.35, juce::Colour (0xff1c1f24));
-        g.setGradientFill (bg);
-        g.fillEllipse (bulb);
-        g.setColour (juce::Colours::black);
-        g.drawEllipse (bulb, 1.0f);
-
-        // specular highlight
-        auto spec = juce::Rectangle<float> (bulbR * 1.15f, bulbR * 0.7f)
-                        .withCentre ({ c.x - bulbR * 0.18f, c.y - bulbR * 0.48f });
-        juce::ColourGradient sg (juce::Colours::white.withAlpha (enabled ? 0.55f : 0.25f), spec.getCentreX(), spec.getY(),
-                                 juce::Colours::white.withAlpha (0.0f), spec.getCentreX(), spec.getBottom(), false);
-        g.setGradientFill (sg);
-        g.fillEllipse (spec);
-        // rim light bottom-right
-        juce::Path rim;
-        rim.addCentredArc (c.x, c.y, bulbR * 0.9f, bulbR * 0.9f, 0.0f, 1.9f, 3.0f, true);
-        g.setColour (juce::Colours::white.withAlpha (0.12f));
-        g.strokePath (rim, juce::PathStrokeType (bulbR * 0.08f));
-    }
-
-    // pointer
-    const auto p1 = c.getPointOnCircumference (bulbR * 0.30f, angle);
-    const auto p2 = c.getPointOnCircumference (bulbR * 0.88f, angle);
+    // pointer: cream index line on the cap
+    const float ang = startAngle + pos * (endAngle - startAngle);
+    const float capR = d * 0.5f * (small ? 0.82f : 0.84f);
+    const auto c = kc.translated (-d * 0.03f, -d * 0.025f);
+    const juce::Point<float> a { c.x + std::sin (ang) * capR * 0.30f, c.y - std::cos (ang) * capR * 0.30f };
+    const juce::Point<float> b { c.x + std::sin (ang) * capR * 0.86f, c.y - std::cos (ang) * capR * 0.86f };
     g.setColour (juce::Colours::black.withAlpha (0.6f));
-    g.drawLine ({ p1.translated (0.0f, 1.0f), p2.translated (0.0f, 1.0f) }, small ? 2.0f : 3.0f);
-    g.setColour (enabled ? juce::Colour (0xfff2f4f7) : chromeDark);
-    g.drawLine ({ p1, p2 }, small ? 1.6f : 2.4f);
+    g.drawLine ({ a.translated (0.0f, 1.0f), b.translated (0.0f, 1.0f) }, small ? 2.4f : 3.2f);
+    g.setColour (juce::Colour (0xfff1ede2));
+    g.drawLine ({ a, b }, small ? 1.7f : 2.4f);
 }
 
 void CuzziLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
                                          float startAngle, float endAngle, juce::Slider& s)
 {
+    auto bounds = juce::Rectangle<int> (x, y, w, h).toFloat();
+    const auto style = s.getProperties()["cbKnob"].toString();
+    if (style == "big" || style == "small")
+    {
+        drawBulbKnob (g, bounds, pos, startAngle, endAngle, false, s.isEnabled(), style == "small");
+        return;
+    }
+
+    // on-screen knob: glowing phosphor ring
+    const float d = juce::jmin (bounds.getWidth(), bounds.getHeight()) - 6.0f;
+    auto r = juce::Rectangle<float> (d, d).withCentre (bounds.getCentre());
+    const auto c = r.getCentre();
+    const float rad = d * 0.5f;
+    const float ang = startAngle + pos * (endAngle - startAngle);
     const bool bipolar = s.getMinimum() < 0.0 && s.getMaximum() > 0.0;
-    const bool small = juce::jmin (w, h) < 60;
-    drawBulbKnob (g, juce::Rectangle<int> (x, y, w, h).toFloat().reduced (1.0f), pos, startAngle, endAngle,
-                  bipolar, s.isEnabled(), small);
+    const float from = bipolar ? (startAngle + endAngle) * 0.5f : startAngle;
+
+    juce::Path track;
+    track.addCentredArc (c.x, c.y, rad - 2.0f, rad - 2.0f, 0.0f, startAngle, endAngle, true);
+    g.setColour (col::phosphorLow);
+    g.strokePath (track, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    juce::Path val;
+    val.addCentredArc (c.x, c.y, rad - 2.0f, rad - 2.0f, 0.0f, juce::jmin (from, ang), juce::jmax (from, ang), true);
+    g.setColour (col::phosphor.withAlpha (0.25f));
+    g.strokePath (val, juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour (col::phosphor);
+    g.strokePath (val, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    g.setColour (juce::Colour (0xff06120a));
+    g.fillEllipse (r.reduced (6.0f));
+    g.setColour (col::phosphorDim);
+    g.drawEllipse (r.reduced (6.0f), 1.0f);
+    g.setColour (col::phosphor);
+    g.drawLine (c.x + std::sin (ang) * rad * 0.2f, c.y - std::cos (ang) * rad * 0.2f,
+                c.x + std::sin (ang) * (rad - 8.0f), c.y - std::cos (ang) * (rad - 8.0f), 1.8f);
 }
 
 void CuzziLookAndFeel::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&,
                                              bool highlighted, bool down)
 {
-    auto r = b.getLocalBounds().toFloat().reduced (1.0f);
-    const bool on = b.getToggleState();
-
+    auto r = b.getLocalBounds().toFloat();
+    const float sc = juce::jmax (2.0f, uiScale (g));
     if (b.getProperties()["cbKey"])
     {
-        // chunky black radio push-key in a chrome surround
-        drawChromeBezel (g, r, 5.0f, 2.5f);
-        auto key = r.reduced (4.0f);
-        const float press = (on || down) ? 2.0f : 0.0f;
-        auto face = key.withTrimmedBottom (4.0f - press).translated (0.0f, press);
-        // key skirt
-        g.setColour (juce::Colour (0xff050506));
-        g.fillRoundedRectangle (key, 4.0f);
-        juce::ColourGradient fg (juce::Colour (on ? 0xff1a1d22 : 0xff3a3f47), face.getX(), face.getY(),
-                                 juce::Colour (0xff08090b), face.getX(), face.getBottom(), false);
-        g.setGradientFill (fg);
-        g.fillRoundedRectangle (face, 4.0f);
-        // gloss
-        g.setColour (juce::Colours::white.withAlpha (highlighted ? 0.22f : 0.14f));
-        g.fillRoundedRectangle (face.withHeight (face.getHeight() * 0.42f).reduced (2.0f, 1.0f), 3.0f);
-        // blue LED strip when engaged
-        auto led = face.removeFromTop (3.0f).reduced (face.getWidth() * 0.2f, 0.0f).translated (0.0f, 2.0f);
-        if (on)
+        // latching black push key: pressed key sits lower in the tray
+        const bool pressed = b.getToggleState() || down;
+        auto kr = pressed ? r.withTrimmedTop (3.0f) : r.withTrimmedBottom (3.0f);
+        g.setColour (juce::Colours::black.withAlpha (0.7f));
+        g.fillRoundedRectangle (kr.translated (0.0f, pressed ? 0.5f : 2.5f).expanded (0.5f), 6.0f);
+        const auto& img = render::pushKey (kr.getWidth(), kr.getHeight(), pressed, sc);
+        g.drawImage (img, kr);
+        if (highlighted && ! pressed)
         {
-            g.setColour (blueGlow.withAlpha (0.35f));
-            g.fillRoundedRectangle (led.expanded (3.0f, 2.0f), 3.0f);
-            g.setColour (blueGlow);
+            g.setColour (juce::Colours::white.withAlpha (0.05f));
+            g.fillRoundedRectangle (kr, 6.0f);
         }
-        else g.setColour (juce::Colour (0xff10223c));
-        g.fillRoundedRectangle (led, 1.5f);
+        if (b.getToggleState())
+        {
+            // backlit underglow of the engaged key
+            g.setColour (col::amber.withAlpha (0.55f));
+            g.fillRoundedRectangle (kr.removeFromBottom (2.5f).reduced (8.0f, 0.0f), 1.2f);
+        }
         return;
     }
-
-    // default: polished chrome pill
-    g.setColour (juce::Colours::black.withAlpha (0.25f));
-    g.fillRoundedRectangle (r.translated (0.0f, 1.0f), r.getHeight() * 0.5f);
-    drawSmoothChrome (g, r, r.getHeight() * 0.5f);
-    if (on)
+    if (b.getProperties()["cbDome"])
     {
-        g.setColour (blue.withAlpha (0.85f));
-        g.fillRoundedRectangle (r.reduced (2.0f), r.getHeight() * 0.5f);
+        const bool pressed = b.getToggleState() || down;
+        const float d = juce::jmin (r.getWidth(), r.getHeight()) - 2.0f;
+        auto c = r.getCentre().translated (0.0f, pressed ? 1.0f : 0.0f);
+        const auto& img = render::domeButton (d, pressed, sc);
+        g.setColour (juce::Colours::black.withAlpha (0.6f));
+        g.fillEllipse (juce::Rectangle<float> (d + 2.0f, d + 2.0f).withCentre (r.getCentre().translated (0.0f, 1.5f)));
+        g.drawImage (img, juce::Rectangle<float> ((float) img.getWidth() / sc, (float) img.getHeight() / sc).withCentre (c));
+        if (pressed)
+        {
+            g.setColour (col::amber.withAlpha (0.35f));
+            g.drawEllipse (juce::Rectangle<float> (d + 3.0f, d + 3.0f).withCentre (r.getCentre()), 1.5f);
+            g.setColour (juce::Colours::black.withAlpha (0.18f));
+            g.fillEllipse (juce::Rectangle<float> (d, d).withCentre (c));
+        }
+        if (highlighted) { g.setColour (juce::Colours::white.withAlpha (0.08f)); g.fillEllipse (juce::Rectangle<float> (d, d).withCentre (c)); }
+        return;
     }
-    if (highlighted || down)
-    {
-        g.setColour (juce::Colours::white.withAlpha (down ? 0.1f : 0.2f));
-        g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
-    }
-    g.setColour (chromeDeep);
-    g.drawRoundedRectangle (r.reduced (0.5f), r.getHeight() * 0.5f, 1.0f);
+    // on-screen button
+    const bool on = b.getToggleState() || down;
+    g.setColour (on ? col::phosphor.withAlpha (0.25f) : juce::Colour (0x40020604));
+    g.fillRoundedRectangle (r.reduced (1.0f), 3.0f);
+    g.setColour (highlighted || on ? col::phosphor : col::phosphorDim);
+    g.drawRoundedRectangle (r.reduced (1.0f), 3.0f, 1.0f);
 }
 
 void CuzziLookAndFeel::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool down)
 {
+    if (b.getProperties()["cbDome"]) return;
     auto r = b.getLocalBounds().toFloat();
     if (b.getProperties()["cbKey"])
     {
-        const float press = (b.getToggleState() || down) ? 2.0f : 0.0f;
-        auto tr = r.reduced (6.0f).withTrimmedTop (6.0f).translated (0.0f, press);
-        g.setFont (font (juce::jmin (14.0f, r.getHeight() * 0.32f)));
-        g.setColour (b.getToggleState() ? juce::Colours::white : chromeLight.withAlpha (0.85f));
-        g.drawText (b.getButtonText(), tr, juce::Justification::centred, false);
+        const bool pressed = b.getToggleState() || down;
+        auto kr = pressed ? r.withTrimmedTop (3.0f) : r.withTrimmedBottom (3.0f);
+        g.setFont (ui (juce::jmin (19.0f, kr.getHeight() * 0.46f)));
+        g.setColour (juce::Colours::black.withAlpha (0.7f));
+        g.drawText (b.getButtonText(), kr.translated (0.0f, -1.0f), juce::Justification::centred, false);
+        g.setColour (b.getToggleState() ? juce::Colour (0xffffe2a8) : col::keyText.withAlpha (pressed ? 0.8f : 0.95f));
+        g.drawText (b.getButtonText(), kr, juce::Justification::centred, false);
         return;
     }
-    const bool on = b.getToggleState();
-    if (on)
-    {
-        g.setFont (font (12.5f));
-        g.setColour (juce::Colours::white);
-        g.drawText (b.getButtonText(), r, juce::Justification::centred, false);
-    }
-    else
-        drawEngraved (g, b.getButtonText(), r, font (12.5f), juce::Justification::centred);
+    g.setFont (ui (11.0f));
+    g.setColour (col::phosphor);
+    g.drawText (b.getButtonText(), r, juce::Justification::centred, false);
 }
 
 void CuzziLookAndFeel::drawToggleButton (juce::Graphics& g, juce::ToggleButton& b, bool highlighted, bool)
 {
     auto r = b.getLocalBounds().toFloat();
-    const float d = juce::jmin (14.0f, r.getHeight() - 4.0f);
-    auto led = juce::Rectangle<float> (d, d).withCentre ({ r.getX() + d * 0.5f + 3.0f, r.getCentreY() });
-    // chrome ring
-    juce::ColourGradient ring (chromeHi, led.getX(), led.getY(), chromeDeep, led.getRight(), led.getBottom(), false);
-    g.setGradientFill (ring);
-    g.fillEllipse (led.expanded (2.5f));
+    auto led = r.removeFromLeft (juce::jmin (r.getHeight(), 22.0f)).reduced (4.0f);
     const bool on = b.getToggleState();
     if (on)
     {
-        g.setColour (blueGlow.withAlpha (0.35f));
-        g.fillEllipse (led.expanded (5.0f));
+        g.setColour (col::phosphor.withAlpha (0.3f));
+        g.fillRoundedRectangle (led.expanded (3.0f), 4.0f);
     }
-    juce::ColourGradient lg (on ? blueGlow.brighter (0.4f) : juce::Colour (0xff1b2a40), led.getX() + d * 0.3f, led.getY() + d * 0.3f,
-                             on ? blue.darker (0.3f) : juce::Colour (0xff070b12), led.getRight(), led.getBottom(), true);
-    g.setGradientFill (lg);
-    g.fillEllipse (led);
-    g.setColour (juce::Colours::white.withAlpha (0.45f));
-    g.fillEllipse (led.reduced (d * 0.3f).translated (-d * 0.12f, -d * 0.14f).withHeight (d * 0.22f));
-
-    auto tr = r.withTrimmedLeft (d + 10.0f);
-    drawEngraved (g, b.getButtonText(), tr, font (juce::jmin (13.0f, r.getHeight() * 0.6f)),
-                  juce::Justification::centredLeft, highlighted ? inkSoft : ink);
+    g.setColour (on ? col::phosphor : juce::Colour (0xff06120a));
+    g.fillRoundedRectangle (led, 2.5f);
+    g.setColour (highlighted ? col::phosphor : col::phosphorDim);
+    g.drawRoundedRectangle (led, 2.5f, 1.0f);
+    if (b.getButtonText().isNotEmpty())
+    {
+        g.setColour (col::phosphor);
+        g.setFont (ui (12.0f));
+        g.drawText (b.getButtonText(), r.withTrimmedLeft (4.0f), juce::Justification::centredLeft, false);
+    }
 }
 
 void CuzziLookAndFeel::drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& box)
 {
-    auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
-    g.setColour (juce::Colours::black.withAlpha (0.3f));
-    g.fillRoundedRectangle (r.translated (0.0f, 1.0f), 4.0f);
-    drawSmoothChrome (g, r, 4.0f);
-    g.setColour (chromeDeep);
-    g.drawRoundedRectangle (r, 4.0f, 1.0f);
-    // blue arrow chip
-    auto chip = r.removeFromRight (w < 90 ? 15.0f : juce::jmin (22.0f, r.getHeight())).reduced (w < 90 ? 2.0f : 3.0f, 3.0f);
-    g.setColour (box.isPopupActive() ? blueGlow : blue);
-    g.fillRoundedRectangle (chip, 3.0f);
+    auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) w, (float) h).reduced (0.5f);
+    g.setColour (juce::Colour (0xc0020604));
+    g.fillRoundedRectangle (r, 3.0f);
+    g.setColour (box.isMouseOver (true) ? col::phosphor : col::phosphorDim);
+    g.drawRoundedRectangle (r, 3.0f, 1.0f);
+    const float ax = r.getRight() - 10.0f, ay = r.getCentreY();
     juce::Path tri;
-    const auto cc = chip.getCentre();
-    tri.addTriangle (cc.x - 4.0f, cc.y - 2.0f, cc.x + 4.0f, cc.y - 2.0f, cc.x, cc.y + 3.0f);
-    g.setColour (juce::Colours::white);
+    tri.addTriangle (ax - 4.0f, ay - 2.0f, ax + 4.0f, ay - 2.0f, ax, ay + 3.0f);
+    g.setColour (col::phosphor);
     g.fillPath (tri);
 }
 
 void CuzziLookAndFeel::positionComboBoxText (juce::ComboBox& box, juce::Label& label)
 {
-    const bool compact = box.getWidth() < 90;
-    label.setBounds (compact ? 1 : 4, 1, box.getWidth() - (compact ? 16 : 26), box.getHeight() - 2);
-    label.setFont (compact ? font (11.0f) : getComboBoxFont (box));
-    label.setMinimumHorizontalScale (0.7f);
+    label.setBounds (4, 0, box.getWidth() - 20, box.getHeight());
+    label.setFont (getComboBoxFont (box));
     label.setJustificationType (juce::Justification::centredLeft);
+    label.setColour (juce::Label::textColourId, col::phosphor);
 }
 
 void CuzziLookAndFeel::drawBubble (juce::Graphics& g, juce::BubbleComponent&, const juce::Point<float>&,
                                    const juce::Rectangle<float>& body)
 {
-    g.setColour (glassDark.withAlpha (0.95f));
+    g.setColour (juce::Colour (0xf0030a06));
     g.fillRoundedRectangle (body, 4.0f);
-    g.setColour (blue);
+    g.setColour (col::phosphorDim);
     g.drawRoundedRectangle (body, 4.0f, 1.0f);
+}
+
+juce::Label* CuzziLookAndFeel::createSliderTextBox (juce::Slider& s)
+{
+    auto* l = juce::LookAndFeel_V4::createSliderTextBox (s);
+    l->setColour (juce::Label::outlineColourId, juce::Colours::transparentBlack);
+    l->setColour (juce::Label::backgroundColourId, juce::Colours::transparentBlack);
+    l->setColour (juce::TextEditor::outlineColourId, col::phosphorDim);
+    l->setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff020604));
+    l->setFont (ui (12.0f));
+    return l;
 }
 
 void CuzziLookAndFeel::drawPopupMenuBackground (juce::Graphics& g, int w, int h)
 {
-    g.fillAll (glassDark);
-    g.setColour (blue.withAlpha (0.6f));
-    g.drawRect (0, 0, w, h, 1);
+    g.fillAll (juce::Colour (0xff030a06));
+    g.setColour (col::phosphorDim);
+    g.drawRect (0, 0, w, h);
 }
 } // namespace cb::ui

@@ -40,8 +40,21 @@ VocalEraProcessor::VocalEraProcessor()
     raw.spaceDamp = get (pid::spaceDamp); raw.spaceDuck = get (pid::spaceDuck);
     raw.dblDelay = get (pid::dblDelay); raw.dblDetune = get (pid::dblDetune);
     raw.widthMode = get (pid::widthMode); raw.widthLowCut = get (pid::widthLowCut);
+    raw.ride = get (pid::ride); raw.rideTarget = get (pid::rideTarget); raw.rideSpeed = get (pid::rideSpeed);
+    raw.toneTilt = get (pid::toneTilt);
 
     bypassParam = apvts.getParameter (pid::bypass);
+
+    // global (per-user, not per-session) settings
+    juce::PropertiesFile::Options opts;
+    opts.applicationName = "VocalEra";
+    opts.folderName = "Cuzzi Box";
+    opts.filenameSuffix = ".settings";
+    opts.osxLibrarySubFolder = "Application Support";
+    globalSettings = std::make_unique<juce::PropertiesFile> (opts);
+    uiSoundsEnabled.store (globalSettings->getBoolValue ("uiSounds", true));
+    if (! apvts.state.hasProperty ("tuneNotes"))
+        apvts.state.setProperty ("tuneNotes", tuneScaleMask (0, 1), nullptr);
 
     // open on the 90s R&B era so the first sound is a finished chain
     applyEra (apvts, currentEra.load());
@@ -64,6 +77,7 @@ void VocalEraProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     chain.prepare (sampleRate, maxBlock, numCh);
     setLatencySamples (chain.getLatencySamples());
 
+    uiSounds.prepare (sampleRate);
     bypassDelay.setSize (2, chain.getLatencySamples() + 1, false, true, false);
     bypassDelay.clear();
     bypassWritePos = 0;
@@ -81,6 +95,10 @@ void VocalEraProcessor::updateParams() noexcept
 {
     auto& p = params;
     p.inTrimDb = getP (raw.inTrim);
+    p.ride = getP (raw.ride) * 0.01f;
+    p.rideTarget = getP (raw.rideTarget);
+    p.rideSpeed = getP (raw.rideSpeed) * 0.01f;
+    p.tone.tilt = getP (raw.toneTilt) * 0.01f;
     p.mic = juce::roundToInt (getP (raw.mic));
     p.micProx = getP (raw.micProx) * 0.01f;
     p.micColor = getP (raw.micColor) * 0.01f;
@@ -92,7 +110,7 @@ void VocalEraProcessor::updateParams() noexcept
     p.resSpeed = getP (raw.resSpeed) * 0.01f;
     p.resSharp = getP (raw.resSharp) * 0.01f;
     p.smooth = getP (raw.smooth) * 0.01f;
-    p.compFet = getP (raw.compMode) > 0.5f;
+    p.compMode = juce::roundToInt (getP (raw.compMode));
     p.compThresh = getP (raw.compThresh);
     p.compRatio = getP (raw.compRatio);
     p.compAttack = getP (raw.compAttack);
@@ -122,11 +140,15 @@ void VocalEraProcessor::updateParams() noexcept
 
     // tempo sync
     float bpm = 120.0f;
-    bool hasTempo = false;
+    bool hasTempo = false, playing = false;
     if (auto* ph = getPlayHead())
         if (auto pos = ph->getPosition())
+        {
+            playing = pos->getIsPlaying() || pos->getIsRecording();
             if (auto b = pos->getBpm())
                 if (*b > 20.0 && *b < 400.0) { bpm = (float) *b; hasTempo = true; }
+        }
+    meters.hostPlaying.store (playing);
     meters.bpm.store (bpm);
     meters.hostHasTempo.store (hasTempo);
     if (getP (raw.echoSync) > 0.5f)
@@ -175,6 +197,12 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         chain.process (sub, nc, len, params, m);
     }
 
+    // UI sounds: only while the transport is stopped (never on a playing/recording mix)
+    if (uiSoundsEnabled.load() && ! meters.hostPlaying.load())
+        uiSounds.render (ch, nc, total);
+    else
+        uiSounds.discardPending();
+
     // simple peak-hold style meters (GUI decays them)
     auto hold = [] (std::atomic<float>& a, float v) { if (v > a.load()) a.store (v); };
     hold (meters.inPeak, m.inPeak);
@@ -182,6 +210,7 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     hold (meters.compGrDb, m.compGrDb);
     hold (meters.deessGrDb, m.deessGrDb);
     hold (meters.resCutDb, m.resCutDb);
+    meters.rideDb.store (m.rideDb);
 }
 
 void VocalEraProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -233,6 +262,27 @@ void VocalEraProcessor::setStateInformation (const void* data, int sizeInBytes)
             apvts.replaceState (tree);
             currentEra.store (juce::jlimit (0, getNumEras() - 1, (int) tree.getProperty ("era", 2)));
         }
+}
+
+void VocalEraProcessor::setUiSoundsEnabled (bool on)
+{
+    uiSoundsEnabled.store (on);
+    if (! on) uiSounds.discardPending();
+    if (globalSettings != nullptr)
+    {
+        globalSettings->setValue ("uiSounds", on);
+        globalSettings->saveIfNeeded();
+    }
+}
+
+int VocalEraProcessor::getTuneNoteMask() const
+{
+    return (int) apvts.state.getProperty ("tuneNotes", tuneScaleMask (0, 1)) & 0xFFF;
+}
+
+void VocalEraProcessor::setTuneNoteMask (int mask)
+{
+    apvts.state.setProperty ("tuneNotes", mask & 0xFFF, nullptr);
 }
 
 juce::AudioProcessorEditor* VocalEraProcessor::createEditor()

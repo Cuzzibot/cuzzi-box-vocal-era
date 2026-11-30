@@ -3,55 +3,53 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "PluginProcessor.h"
 #include "gui/CuzziLookAndFeel.h"
-#include "gui/AmberDial.h"
 #include "gui/AdvancedPanel.h"
+#include "gui/DialScreens.h"
+#include "gui/Screens.h"
+#include "gui/Layout.h"
 
 namespace cb::ui
 {
-// One macro knob: bulb knob + engraved chrome nameplate.
+// A hardware knob with its label. Big macros get an enamel pill label,
+// deck knobs an engraved one. Clicking the label opens that section's
+// detail in the screen.
 class MacroKnob : public juce::Component
 {
 public:
-    MacroKnob (juce::AudioProcessorValueTreeState&, const char* paramId, const juce::String& label);
-    void resized() override;
+    enum class Style { Big, Deck };
+    MacroKnob (juce::AudioProcessorValueTreeState&, const char* paramId, const juce::String& label, Style);
     void paint (juce::Graphics&) override;
+    void resized() override;
     void mouseUp (const juce::MouseEvent&) override;
     juce::Slider slider;
 
-    // Optional: clicking the nameplate opens a detail popover
     std::function<void()> onLabelClick;
+    std::function<void()> onDetent;        // fired when the knob crosses a detent step (user drags only)
     void setDetailOpen (bool open) { detailOpen = open; repaint(); }
+    juce::Rectangle<float> labelBounds() const;
 
 private:
-    juce::Rectangle<float> plateBounds() const;
     juce::String label;
+    Style style;
     bool detailOpen = false;
+    int lastDetent = -1, detents = 24;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
 };
 
-// Popover opened from the WIDTH nameplate: Mode, Detune, Delay, Tone (low-cut).
-class WidthDetail : public juce::Component
+// Round black speaker key with a chrome bezel (UI sounds on/off)
+class SpeakerButton : public juce::Button
 {
 public:
-    explicit WidthDetail (juce::AudioProcessorValueTreeState&);
-    void paint (juce::Graphics&) override;
-    void resized() override;
-    std::function<void()> onClose;
-
-private:
-    juce::ComboBox mode;
-    juce::Slider detune, delay, tone;
-    juce::TextButton close { "X" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> modeAtt;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> detuneAtt, delayAtt, toneAtt;
+    SpeakerButton() : juce::Button ("UI sounds") { setClickingTogglesState (true); }
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
 };
 
-// Placeholder bay where the phase-2 pitch module (keyboard, pitch graph,
-// Speed + Humanize) will drop in.
-class TuneBay : public juce::Component
+// Red jewel lamp = power/bypass (lit = plugin active)
+class JewelButton : public juce::Button
 {
 public:
-    void paint (juce::Graphics&) override;
+    JewelButton() : juce::Button ("Power") { setClickingTogglesState (true); }
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
 };
 } // namespace cb::ui
 
@@ -63,34 +61,49 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
 
+    // screens in the glass: kEq (home), kMeter, kTune, or a section detail 0..N-1
+    static constexpr int kEq = -1, kMeter = 200, kTuneScreen = 100;
+    enum Section { secMic = 0, secDrive, secSmooth, secTone, secEcho, secSpace, secWidth, secRide, numSections };
+    void showDialScreen (int screen, bool animate = true);
     void setAdvancedVisible (bool shouldShow);
-    void setWidthDetailVisible (bool shouldShow);
+    void startAutoKey();
+    void skipBoot();
+    cb::ui::BootScreen& getBootScreen() { return boot; }
+    cb::ui::EqScreen& getEqScreen() { return eqScreen; }
 
-    static constexpr int kWidth = 1000, kHeight = 740;
+    static constexpr int kWidth = cb::ui::layout::width, kHeight = cb::ui::layout::height;
 
 private:
     void timerCallback() override;
     void renderBackground();
+    juce::Component* screenComponent (int screen);
+    void toast (const juce::String&);
 
     VocalEraProcessor& proc;
     cb::ui::CuzziLookAndFeel lnf;
     juce::Image background;
+    float backgroundScale = 0.0f;
 
-    cb::ui::AmberDial dial;
-    cb::ui::TuneBay tuneBay;
-    juce::ComboBox micBox;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> micAtt;
-    std::vector<std::unique_ptr<cb::ui::MacroKnob>> knobs; // the 10 big macros
-    std::unique_ptr<cb::ui::MacroKnob> inputKnob, mixKnob, outputKnob;
+    cb::ui::EqScreen eqScreen;
+    cb::ui::MeterScreen meterScreen;
+    cb::ui::TuneScreen tuneScreen;
+    cb::ui::BootScreen boot;
+    cb::ui::ScreenToast toastView;
+    std::vector<std::unique_ptr<cb::ui::SectionDetail>> details;
+    int currentScreen = kEq, homeScreen = kEq;
+
+    std::vector<std::unique_ptr<cb::ui::MacroKnob>> bigKnobs;   // MIC DRIVE SMOOTH | TONE ECHO SPACE
+    std::vector<std::unique_ptr<cb::ui::MacroKnob>> deckKnobs;  // INPUT RIDE WIDTH MIX OUTPUT
+    std::vector<int> bigSection, deckSection;
     juce::OwnedArray<juce::TextButton> eraKeys;
-    juce::ToggleButton bypassButton { "BYPASS" };
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAtt;
-    juce::TextButton advButton { "ADVANCED" };
+    juce::TextButton tuneKey { "TUNE" }, autoKey { "AUTO KEY" };
+    cb::ui::JewelButton powerLamp;
+    cb::ui::SpeakerButton soundButton;
     cb::ui::AdvancedPanel advanced;
-    cb::ui::WidthDetail widthDetail;
-    cb::ui::MacroKnob* widthKnob = nullptr;
     juce::TooltipWindow tooltips { this, 600 };
+    int lastMic = -1, lastEra = -2;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalEraEditor)
 };

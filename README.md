@@ -6,28 +6,55 @@ DAW is Fender Studio Pro. C++ / JUCE 9, CMake.
 
 ![GUI](docs/vocal-era-gui.png)
 
-**Phase 1 (this build):** full chain without pitch correction, chrome car-radio
-GUI, era presets, VST3 (Linux verified), CI for macOS AU/VST3 and Windows VST3.
-**Phase 2:** pitch correction (key/scale keyboard, live pitch graph, Speed +
-Humanize, light-to-hard tune). The slot and GUI bay are already reserved.
+**Phase 1 (this build):** full chain without pitch correction, "car radio v2"
+chrome GUI with screen modes (boot, clickable 8-band EQ, meters, section
+details, TUNE), era presets, VST3 (Linux verified), CI for macOS AU/VST3 and
+Windows VST3.
+**Phase 2:** pitch correction DSP + Auto Key detection. The TUNE screen UI
+(keyboard, key/scale, Speed, Humanize) and its parameters already exist.
+
+### The panel
+* **6 big knobs:** MIC (steps through the 6 mic models), DRIVE, SMOOTH |
+  TONE (dark/bright tilt), ECHO, SPACE. **Deck row:** INPUT, RIDE (vocal
+  rider), WIDTH, MIX, OUTPUT, red jewel = power/bypass, speaker = UI sounds.
+* Click a knob's label to open its detail in the screen (MIC, DRIVE, SMOOTH
+  incl. mode Opto/FET/Vox + Tame + Res, TONE, ECHO, SPACE, RIDE, WIDTH). BACK or
+  ESC returns.
+* **Screen modes:** boot screen on open, EQ (home), METER, TUNE, ADV
+  (full Advanced panel). Tabs sit top-left in the screen.
+* **EQ screen:** the real response curve of the tone section with 8 draggable
+  nodes (Low Cut, Warmth, EQ1-4, Presence, Air). Drag = freq/gain, Shift =
+  fine, wheel = Q on EQ2/EQ3, double-click = flat.
+* **Era keys** latch (the active era stays pressed down). TUNE / AUTO KEY are
+  the two round chrome buttons beside them.
+* **UI sounds:** detent ticks, key clunks, warm-up hum (procedural, only while
+  the transport is stopped; speaker key mutes them globally).
+* The skin is a separate layer (`Source/gui/RadioSkin.*`, `Render.*`,
+  `Layout.h`): a procedural renderer lights height fields of every chrome /
+  bakelite part against an HDR studio environment (reflection vectors,
+  Fresnel, AO, brushing, micro-scratches, patina). Rendered once per scale.
 
 ## Signal chain
 
 ```
 Input trim
  -> [Pitch correction slot - phase 2, pass-through now]
+ -> RIDE       vocal rider  (slow gain riding toward a target, +/- range,
+                             frozen in silence so it never pumps the room up)
  -> Mic character model     (6 own designs: EQ voicing + proximity + harmonics)
  -> TAME       de-esser     (split-band, only the sibilant band is reduced)
  -> SMOOTH RES resonance tamer (12-band neighbour-comparison dynamic notches)
  -> SMOOTH     compressor   (Opto: RMS, soft knee, program-dependent release /
-                             FET: peak, fast, tight knee, a touch of grit)
+                             FET: peak, fast, tight knee, a touch of grit /
+                             VOX: one-knob leveller, auto makeup, gated
+                             release, downward expander, soft-knee limiter)
  -> DRIVE      saturation   (Tape / Tube / Console, 4x oversampled)
- -> Tone       Low cut, WARMTH shelf, PRESENCE bell, AIR shelf + 4-band EQ
+ -> Tone       TONE tilt + Low cut, WARMTH shelf, PRESENCE bell, AIR shelf + 4-band EQ
  -> ECHO       tape echo    (tempo sync, glide, wow/flutter, filtered +
                              saturated feedback, auto-duck from dry vocal)
  -> SPACE      reverb       (Plate: diffused 8-line FDN / Spring: dispersive
                              allpass loop; auto-duck from dry vocal)
- -> WIDTH      doubler + M/S widener
+ -> WIDTH      Micro Shift (dual +/- cents voices) / Doubler / Wide (M/S)
  -> MIX (latency-aligned dry/wet) -> OUTPUT -> BYPASS (click-free crossfade)
 ```
 
@@ -45,7 +72,9 @@ moving several internal values together:
 | Warmth / Presence / Air | bipolar shelf/bell gains (Presence also cleans ~350 Hz when boosted) |
 | Echo | return level + feedback scaling |
 | Space | send level + decay scaling |
-| Width | doubler level + side lift |
+| Width | Micro Shift / Doubler / Wide amount (Advanced: mode, detune, delay, tone) |
+| Ride | rider range + follow speed (Advanced: target, speed) |
+| Tone | tilt: low shelf down + high shelf up (or the reverse) around ~1 kHz |
 
 ### Eras (load the full chain, tweak after)
 70s Kingston Dub, 80s Soul, 90s R&B, 2000s (Neptunes/Timbaland lane), Modern
@@ -89,12 +118,13 @@ Linux VST3, pluginval strictness 10 + auval on each).
 ## Verification (Linux dev box)
 * Build: no errors, no warnings in project code.
 * pluginval 1.0.4, strictness 10, VST3: **SUCCESS** (report in `docs/pluginval/`).
-* CuzziDspCheck: latency alignment, every era x mono/stereo, mic/sat/comp/
+* CuzziDspCheck: Vox level-hold / limiter / expander, rider range, micro-shift
+  pitch accuracy + mono compatibility, latency alignment, every era x mono/stereo, mic/sat/comp/
   reverb sweeps, extreme + random parameter fuzz with odd block sizes, all
   finite and bounded. About 3% of one core for stereo 48 kHz (Modern Trap).
 
 ## Stubbed / rough in phase 1
-* Pitch correction: slot + GUI bay only (phase 2). Dial "KEY" readout is a placeholder.
+* Pitch correction: slot + TUNE screen UI only (phase 2). The KEY readout shows the TUNE key/scale setting.
 * Sound voicing (mic curves, era tables, macro curves, gain staging) is a
   first pass written from engineering targets, not yet tuned by ear on real
   vocals. Some eras run a few dB hotter than the input. Needs Ike's ears.
@@ -102,7 +132,8 @@ Linux VST3, pluginval strictness 10 + auval on each).
   a simplified model). Echo filter coefficients update per block, so very fast
   automation of echo filters can zipper slightly.
 * Mic harmonic shaper runs at base rate (light amounts, some aliasing possible when Color is pushed).
-* GUI: fixed size 1000x740 (no resize/zoom yet), system fonts (looks a bit
-  different per OS), meters are peak-hold style. No preset save/browse beyond the host's own.
+* GUI: fixed size 1000x460 (no resize/zoom yet). Fonts are embedded (Barlow
+  Semi Condensed, Yellowtail) so it looks the same on every OS. No preset
+  save/browse beyond the host's own. Auto Key is an animation stub.
 * No installer, no code signing/notarisation (CI does ad-hoc signing only).
 * See LICENSE-NOTES.md before any commercial release.
