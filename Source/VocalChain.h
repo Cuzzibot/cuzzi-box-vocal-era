@@ -22,6 +22,7 @@ struct ChainParams
 {
     float inTrimDb = 0.0f;
     float ride = 0.35f, rideTarget = -18.0f, rideSpeed = 0.5f;
+    bool tuneOn = false; int tuneMask = 0xFFF; float tuneSpeed = 0.5f, tuneHumanize = 0.2f;
     int   mic = 0;      float micProx = 0.5f, micColor = 0.5f;
     float tame = 0.3f,  deessFreq = 6500.0f, deessRange = 10.0f;
     float smoothRes = 0.25f, resDepth = 8.0f, resSpeed = 0.5f, resSharp = 0.5f;
@@ -41,10 +42,11 @@ struct ChainParams
 struct ChainMeters
 {
     float inPeak = 0.0f, outPeak = 0.0f, compGrDb = 0.0f, deessGrDb = 0.0f, resCutDb = 0.0f, rideDb = 0.0f;
+    float pitchIn = -1.0f, pitchOut = -1.0f;   // MIDI note numbers, -1 = unvoiced
 };
 
 // The whole Vocal Era signal path. Order (phase 1):
-//  input trim -> [pitch slot, phase 2] -> Ride (vocal rider) -> mic model -> Tame (de-ess)
+//  input trim -> TUNE (pitch correction) -> Ride (vocal rider) -> mic model -> Tame (de-ess)
 //  -> Smooth Res (resonance tamer) -> Smooth (comp) -> Drive (4x OS sat)
 //  -> Tone/EQ -> Echo (ducked) -> Space (ducked) -> Width (micro-shift /
 //  doubler / wide) -> Mix -> Output

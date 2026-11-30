@@ -105,6 +105,14 @@ if(CUZZI_BUILD_SNAPSHOT)
         juce::juce_audio_utils juce::juce_dsp CuzziFonts
         juce::juce_recommended_config_flags)
 
+    juce_add_console_app(CuzziRender PRODUCT_NAME "CuzziRender")
+    target_sources(CuzziRender PRIVATE tools/render/main.cpp ${CUZZI_SOURCES})
+    target_include_directories(CuzziRender PRIVATE Source)
+    target_compile_definitions(CuzziRender PRIVATE ${CUZZI_DEFINES} CUZZI_SNAPSHOT_BUILD=1)
+    target_link_libraries(CuzziRender PRIVATE
+        juce::juce_audio_utils juce::juce_dsp CuzziFonts
+        juce::juce_recommended_config_flags)
+
     juce_add_console_app(CuzziDspCheck PRODUCT_NAME "CuzziDspCheck")
     target_sources(CuzziDspCheck PRIVATE tools/dsp-check/main.cpp ${CUZZI_SOURCES})
     target_include_directories(CuzziDspCheck PRIVATE Source)

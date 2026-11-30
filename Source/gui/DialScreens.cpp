@@ -213,6 +213,8 @@ void GlowKeyboard::paint (juce::Graphics& g)
 //==============================================================================
 TuneScreen::TuneScreen (VocalEraProcessor& p) : proc (p)
 {
+    histIn.fill (-1.0f);
+    histOut.fill (-1.0f);
     setOpaque (true);
     keyboard.getMask = [this] { return proc.getTuneNoteMask(); };
     keyboard.setMask = [this] (int m) { proc.setTuneNoteMask (m); };
@@ -293,6 +295,11 @@ void TuneScreen::startAutoKey()
 void TuneScreen::timerCallback()
 {
     phase += 0.04f;
+    const float pin = proc.meters.pitchIn.load(), pout = proc.meters.pitchOut.load();
+    histIn[(size_t) histPos] = pin;
+    histOut[(size_t) histPos] = pout;
+    histPos = (histPos + 1) % kHistory;
+    if (pin > 0.0f) centreNote += (std::round (pin) - centreNote) * 0.08f;
     const double now = juce::Time::getMillisecondCounterHiRes();
     if (autoKeyStart > 0.0)
     {
@@ -328,37 +335,46 @@ void TuneScreen::paint (juce::Graphics& g)
     g.drawText ("SPEED", labels.removeFromLeft (60), juce::Justification::centred, false);
     g.drawText ("HUMANIZE", labels, juce::Justification::centred, false);
 
-    // live pitch graph area: semitone lanes, lit lanes for enabled notes
+    // live pitch graph: +/-4 semitones around the sung note, lit lanes = enabled
+    // notes, dim trace = detected input, bright trace = corrected output
     auto ga = graphArea.toFloat();
     g.setColour (juce::Colour (0x66050806));
     g.fillRoundedRectangle (ga, 4.0f);
     const int mask = proc.getTuneNoteMask();
-    for (int n = 0; n < 12; ++n)
+    const float lo = centreNote - 4.5f, hi = centreNote + 4.5f;
+    auto yFor = [&] (float m) { return ga.getBottom() - ga.getHeight() * (m - lo) / (hi - lo); };
+    for (int nn = (int) std::ceil (lo); nn <= (int) std::floor (hi); ++nn)
     {
-        const float y = ga.getBottom() - ga.getHeight() * ((float) n + 0.5f) / 12.0f;
-        const bool lit = (mask >> n) & 1;
-        g.setColour (lit ? amber.withAlpha (0.28f) : greenDim.withAlpha (0.35f));
-        g.fillRect (ga.getX() + 2.0f, y, ga.getWidth() - 4.0f, 1.0f);
+        const bool lit = (mask >> (((nn % 12) + 12) % 12)) & 1;
+        g.setColour (lit ? amber.withAlpha (0.30f) : greenDim.withAlpha (0.30f));
+        g.fillRect (ga.getX() + 2.0f, yFor ((float) nn), ga.getWidth() - 4.0f, 1.0f);
     }
-    // pitch line: real detection arrives in phase 2; until then an idle trace
-    juce::Path line;
-    const float detected = -1.0f; // phase 2: proc pitch readout
-    for (int i = 0; i <= 80; ++i)
+    auto trace = [&] (const std::array<float, kHistory>& h, juce::Colour c, float width)
     {
-        const float t = (float) i / 80.0f;
-        const float wob = std::sin (t * 11.0f + phase) * 0.06f + std::sin (t * 3.0f - phase * 0.7f) * 0.04f;
-        const float y = ga.getCentreY() + wob * ga.getHeight();
-        if (i == 0) line.startNewSubPath (ga.getX() + t * ga.getWidth(), y);
-        else line.lineTo (ga.getX() + t * ga.getWidth(), y);
-    }
-    juce::ignoreUnused (detected);
-    g.setColour (green.withAlpha (0.25f));
-    g.strokePath (line, juce::PathStrokeType (4.0f));
-    g.setColour (green.withAlpha (0.8f));
-    g.strokePath (line, juce::PathStrokeType (1.5f));
+        juce::Path line;
+        bool pen = false;
+        for (int i = 0; i < kHistory; ++i)
+        {
+            const float v = h[(size_t) ((histPos + i) % kHistory)];
+            const float x = ga.getX() + ga.getWidth() * (float) i / (float) (kHistory - 1);
+            if (v < 0.0f || v < lo - 2.0f || v > hi + 2.0f) { pen = false; continue; }
+            const float y = juce::jlimit (ga.getY(), ga.getBottom(), yFor (v));
+            if (! pen) { line.startNewSubPath (x, y); pen = true; } else line.lineTo (x, y);
+        }
+        g.setColour (c.withAlpha (0.25f));
+        g.strokePath (line, juce::PathStrokeType (width * 2.5f));
+        g.setColour (c);
+        g.strokePath (line, juce::PathStrokeType (width));
+    };
+    trace (histIn, greenDim.brighter (0.4f), 1.2f);
+    trace (histOut, green, 1.6f);
     g.setFont (font (10.5f));
     g.setColour (green.withAlpha (0.6f));
-    g.drawText ("LIVE PITCH  (DETECTION IN PHASE 2)", ga.reduced (6.0f, 2.0f), juce::Justification::topLeft, false);
+    static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    const int cn = (int) std::lround (centreNote);
+    g.drawText (juce::String ("LIVE PITCH   ") + names[((cn % 12) + 12) % 12] + juce::String (cn / 12 - 1)
+                    + (proc.apvts.getRawParameterValue (pid::tuneOn)->load() > 0.5f ? "" : "   (TUNE OFF)"),
+                ga.reduced (6.0f, 2.0f), juce::Justification::topLeft, false);
 
     // auto key status
     if (autoKeyStart > 0.0)
@@ -370,7 +386,7 @@ void TuneScreen::paint (juce::Graphics& g)
             msg = "LISTENING";
             for (int d = 0; d < 1 + ((int) (t * 3.0) % 3); ++d) msg << ".";
         }
-        else msg = "AUTO KEY: SIDECHAIN DETECT IN PHASE 2";
+        else msg = "AUTO KEY: DETECTION COMING IN PHASE 2";
         g.setColour (amber);
         g.setFont (font (12.0f));
         g.drawText (msg, ga.reduced (6.0f, 2.0f), juce::Justification::topRight, false);

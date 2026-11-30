@@ -48,6 +48,16 @@ void VocalChain::reset()
     bypassSm.setCurrentAndTargetValue (bypassSm.getTargetValue());
 }
 
+// Output safety: transparent below -1 dBFS, then a soft knee that never lets the
+// processed signal exceed 0 dBFS (protects fixed-point bounces and live use).
+static inline float safetyCeiling (float x) noexcept
+{
+    constexpr float t = 0.8913f; // -1 dBFS
+    const float a = std::abs (x);
+    if (a <= t) return x;
+    return std::copysign (t + (1.0f - t) * std::tanh ((a - t) / (1.0f - t)), x);
+}
+
 void VocalChain::process (float* const* ch, int numChannels, int n, const ChainParams& p, ChainMeters& meters) noexcept
 {
     const int nc = juce::jlimit (1, numCh, numChannels);
@@ -77,8 +87,10 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
         }
     }
 
-    // 2) pitch correction slot (phase 2; pass-through for now)
-    pitch.process (ch, nc, n);
+    // 2) TUNE (pitch correction; pure delay when off so latency is constant)
+    pitch.process (ch, nc, n, p.tuneOn, p.tuneMask, p.tuneSpeed, p.tuneHumanize);
+    meters.pitchIn = pitch.getDetectedMidiNote();
+    meters.pitchOut = pitch.getCorrectedMidiNote();
 
     // 2b) Ride (vocal rider)
     rider.process (ch, nc, n, p.ride, p.rideTarget, p.rideSpeed);
@@ -139,7 +151,7 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
         for (int c = 0; c < nc; ++c)
         {
             const float dry = dryBuf.getSample (c, i);
-            const float wet = (dry + m * (ch[c][i] - dry)) * g;
+            const float wet = safetyCeiling ((dry + m * (ch[c][i] - dry)) * g);
             float y = wet + b * (dry - wet);
             if (! std::isfinite (y)) { bad = true; y = 0.0f; }
             ch[c][i] = y;

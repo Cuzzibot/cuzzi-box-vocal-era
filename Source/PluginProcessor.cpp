@@ -42,6 +42,7 @@ VocalEraProcessor::VocalEraProcessor()
     raw.widthMode = get (pid::widthMode); raw.widthLowCut = get (pid::widthLowCut);
     raw.ride = get (pid::ride); raw.rideTarget = get (pid::rideTarget); raw.rideSpeed = get (pid::rideSpeed);
     raw.toneTilt = get (pid::toneTilt);
+    raw.tuneOn = get (pid::tuneOn); raw.tuneSpeed = get (pid::tuneSpeed); raw.tuneHumanize = get (pid::tuneHumanize);
 
     bypassParam = apvts.getParameter (pid::bypass);
 
@@ -56,6 +57,7 @@ VocalEraProcessor::VocalEraProcessor()
     if (! apvts.state.hasProperty ("tuneNotes"))
         apvts.state.setProperty ("tuneNotes", tuneScaleMask (0, 1), nullptr);
 
+    tuneMaskAtomic.store (getTuneNoteMask());
     // open on the 90s R&B era so the first sound is a finished chain
     applyEra (apvts, currentEra.load());
     apvts.state.setProperty ("era", currentEra.load(), nullptr);
@@ -99,6 +101,10 @@ void VocalEraProcessor::updateParams() noexcept
     p.rideTarget = getP (raw.rideTarget);
     p.rideSpeed = getP (raw.rideSpeed) * 0.01f;
     p.tone.tilt = getP (raw.toneTilt) * 0.01f;
+    p.tuneOn = getP (raw.tuneOn) > 0.5f;
+    p.tuneMask = tuneMaskAtomic.load();
+    p.tuneSpeed = getP (raw.tuneSpeed) * 0.01f;
+    p.tuneHumanize = getP (raw.tuneHumanize) * 0.01f;
     p.mic = juce::roundToInt (getP (raw.mic));
     p.micProx = getP (raw.micProx) * 0.01f;
     p.micColor = getP (raw.micColor) * 0.01f;
@@ -211,6 +217,8 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     hold (meters.deessGrDb, m.deessGrDb);
     hold (meters.resCutDb, m.resCutDb);
     meters.rideDb.store (m.rideDb);
+    meters.pitchIn.store (m.pitchIn);
+    meters.pitchOut.store (m.pitchOut);
 }
 
 void VocalEraProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -261,6 +269,7 @@ void VocalEraProcessor::setStateInformation (const void* data, int sizeInBytes)
             auto tree = juce::ValueTree::fromXml (*xml);
             apvts.replaceState (tree);
             currentEra.store (juce::jlimit (0, getNumEras() - 1, (int) tree.getProperty ("era", 2)));
+            tuneMaskAtomic.store (getTuneNoteMask());
         }
 }
 
@@ -283,6 +292,7 @@ int VocalEraProcessor::getTuneNoteMask() const
 void VocalEraProcessor::setTuneNoteMask (int mask)
 {
     apvts.state.setProperty ("tuneNotes", mask & 0xFFF, nullptr);
+    tuneMaskAtomic.store (mask & 0xFFF);
 }
 
 juce::AudioProcessorEditor* VocalEraProcessor::createEditor()

@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <array>
 
 class VocalEraProcessor;
 
@@ -95,5 +96,9 @@ private:
     bool syncingCombos = true;
     double shownAt = 0.0, autoKeyStart = 0.0;
     float phase = 0.0f;
+    static constexpr int kHistory = 150;
+    std::array<float, kHistory> histIn {}, histOut {};
+    int histPos = 0;
+    float centreNote = 60.0f;
 };
 } // namespace cb::ui

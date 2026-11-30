@@ -28,7 +28,7 @@ const EraSetting kKingston[] = {
     { echoLowCut, 280 }, { echoHighCut, 2800 }, { echoWow, 45 }, { echoDuck, 20 },
     { space, 35 }, { spaceType, 1 }, { spaceDecay, 2.2f }, { spacePreDelay, 10 }, { spaceDamp, 55 }, { spaceDuck, 20 },
     { width, 15 }, { widthMode, 1 }, { dblDelay, 18 }, { dblDetune, 5 }, { widthLowCut, 200 },
-    { mix, 100 }, { output, 0 },
+    { mix, 100 }, { output, -1 },
     { ride, 20 }, { rideTarget, -18 }, { rideSpeed, 50 }, { toneTilt, -20 },
 };
 
@@ -46,7 +46,7 @@ const EraSetting kSoul[] = {
     { echoLowCut, 200 }, { echoHighCut, 5000 }, { echoWow, 20 }, { echoDuck, 40 },
     { space, 40 }, { spaceType, 0 }, { spaceDecay, 2.6f }, { spacePreDelay, 30 }, { spaceDamp, 40 }, { spaceDuck, 30 },
     { width, 35 }, { widthMode, 1 }, { dblDelay, 14 }, { dblDetune, 7 }, { widthLowCut, 220 },
-    { mix, 100 }, { output, 0 },
+    { mix, 100 }, { output, -1 },
     { ride, 30 }, { rideTarget, -18 }, { rideSpeed, 50 }, { toneTilt, 0 },
 };
 
@@ -64,7 +64,7 @@ const EraSetting kRnb[] = {
     { echoLowCut, 250 }, { echoHighCut, 6000 }, { echoWow, 15 }, { echoDuck, 50 },
     { space, 35 }, { spaceType, 0 }, { spaceDecay, 1.8f }, { spacePreDelay, 25 }, { spaceDamp, 35 }, { spaceDuck, 35 },
     { width, 45 }, { widthMode, 0 }, { dblDelay, 12 }, { dblDetune, 9 }, { widthLowCut, 250 },
-    { mix, 100 }, { output, 0 },
+    { mix, 100 }, { output, -1.5f },
     { ride, 40 }, { rideTarget, -18 }, { rideSpeed, 50 }, { toneTilt, 10 },
 };
 

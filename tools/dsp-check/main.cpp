@@ -6,6 +6,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 #include "dsp/Rider.h"
+#include "dsp/PitchSlot.h"
 #include "Parameters.h"
 #include "Eras.h"
 #include "dsp/Width.h"
@@ -72,14 +73,17 @@ int main()
         std::cout << "Latency @48k: " << lat << " samples" << std::endl;
         setParam (p, cb::pid::mix, 0.0f);
         for (int i = 0; i < 20; ++i) { juce::AudioBuffer<float> z (2, 512); z.clear(); juce::MidiBuffer m; p.processBlock (z, m); }
-        juce::AudioBuffer<float> buf (2, 512);
-        buf.clear();
-        buf.setSample (0, 10, 1.0f);
-        buf.setSample (1, 10, 1.0f);
-        juce::MidiBuffer m;
-        p.processBlock (buf, m);
+        // impulse at sample 10, then scan enough blocks to cover the latency
         int where = -1;
-        for (int i = 0; i < 512; ++i) if (std::abs (buf.getSample (0, i)) > 0.5f) { where = i; break; }
+        for (int b = 0; b < 4 && where < 0; ++b)
+        {
+            juce::AudioBuffer<float> buf (2, 512);
+            buf.clear();
+            if (b == 0) { buf.setSample (0, 10, 1.0f); buf.setSample (1, 10, 1.0f); }
+            juce::MidiBuffer m;
+            p.processBlock (buf, m);
+            for (int i = 0; i < 512; ++i) if (std::abs (buf.getSample (0, i)) > 0.5f) { where = b * 512 + i; break; }
+        }
         std::cout << "Dry impulse at " << where << " (expected " << 10 + lat << ")" << std::endl;
         CHECK (where == 10 + lat, "dry path not latency-aligned");
     }
@@ -261,6 +265,60 @@ int main()
         }
         std::cout << "Ride: -33 dB RMS input, target -18, range 12 -> gain " << lastDb << " dB" << std::endl;
         CHECK (lastDb > 10.0f && lastDb <= 12.01f, "Ride not riding up within range");
+    }
+
+    // 5c) TUNE: a sung A4 that is 20 cents sharp gets pulled to 440 Hz; tune off = pure delay
+    {
+        auto measure = [] (const std::vector<float>& y, int from, float fs)
+        {
+            // zero-crossing frequency with linear interpolation
+            double first = -1, last = -1; int count = 0;
+            for (size_t i = (size_t) from + 1; i < y.size(); ++i)
+                if (y[i - 1] < 0.0f && y[i] >= 0.0f)
+                {
+                    const double t = (double) (i - 1) + y[i - 1] / (double) (y[i - 1] - y[i]);
+                    if (first < 0) first = t; else ++count;
+                    last = t;
+                }
+            return count > 0 ? (float) (fs * count / (last - first)) : 0.0f;
+        };
+        for (float speed : { 1.0f, 0.5f })
+        {
+            cb::dsp::PitchSlot ps;
+            const float fs = 48000.0f;
+            ps.prepare (fs, 512);
+            std::vector<float> y;
+            std::vector<float> blk (256);
+            float maxStep = 0.0f, prev = 0.0f;
+            for (int b = 0; b < 600; ++b)
+            {
+                for (int i = 0; i < 256; ++i)
+                {
+                    const float t = (float) (b * 256 + i) / fs;
+                    blk[(size_t) i] = 0.4f * std::sin (2.0f * juce::MathConstants<float>::pi * 445.0f * t)
+                                    + 0.15f * std::sin (2.0f * juce::MathConstants<float>::pi * 890.0f * t);
+                }
+                float* chs[1] = { blk.data() };
+                ps.process (chs, 1, 256, true, 0xFFF, speed, 0.0f);
+                for (float v : blk) { y.push_back (v); if (b > 100) maxStep = std::max (maxStep, std::abs (v - prev)); prev = v; }
+            }
+            const float f = measure (y, (int) (1.5f * fs), fs);
+            std::cout << "Tune speed " << (int) (speed * 100) << ": 445 Hz in -> " << f << " Hz out (target 440), max step " << maxStep << std::endl;
+            CHECK (std::abs (f - 440.0f) < 1.5f, "Tune not correcting to the nearest note");
+            CHECK (maxStep < 0.12f, "Tune output has discontinuities");
+        }
+        {
+            cb::dsp::PitchSlot ps;
+            ps.prepare (48000.0, 512);
+            std::vector<float> imp (2048, 0.0f);
+            imp[0] = 1.0f;
+            float* chs[1] = { imp.data() };
+            ps.process (chs, 1, 2048, false, 0xFFF, 1.0f, 0.0f);
+            int at = -1;
+            for (int i = 0; i < 2048; ++i) if (std::abs (imp[(size_t) i]) > 0.5f) { at = i; break; }
+            std::cout << "Tune off: impulse at " << at << " (reported latency " << ps.getLatencySamples() << ")" << std::endl;
+            CHECK (at == ps.getLatencySamples(), "Tune-off path is not a pure delay of the reported latency");
+        }
     }
 
     // 6) CPU

@@ -1,5 +1,4 @@
-Started validating: /workspace/cuzzi-box-vocal-era/build/CuzziBoxVocalEra_artefacts/Release/VST3/Cuzzi Box Vocal Era.vst3
-Random seed: 0x69364fb
+Random seed: 0x18646ce
 Validation started
 Strictness level: 10
 -----------------------------------------------------------------

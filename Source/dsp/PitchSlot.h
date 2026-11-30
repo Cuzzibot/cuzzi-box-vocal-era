@@ -1,23 +1,250 @@
 #pragma once
 
 #include "DspUtil.h"
+#include <vector>
 
 namespace cb::dsp
 {
-// PHASE 2 SLOT: pitch correction (key/scale, Speed, Humanize, hard-tune).
-// It sits right after the input trim so everything downstream (mic model,
-// dynamics, saturation, FX) hears the corrected voice. For phase 1 it is a
-// transparent pass-through with zero latency; when the real tuner lands it
-// reports its own latency here and VocalChain adds it to the total.
+// TUNE: pitch correction (our own design), right after the input trim so the
+// whole chain hears the corrected voice.
+//
+//  * Detection: YIN on a decimated (~12 kHz) mono copy, 20 ms window, hop
+//    ~3.3 ms, parabolic interpolation, voicing gate. The analysis centre sits
+//    ~13-16 ms in the past, which is why the audio path is delayed by 16 ms:
+//    the correction then lines up with the audio it was measured on (with a
+//    longer window / shorter delay the shift lags vibrato and barely helps).
+//  * Target: nearest enabled note of the key/scale mask (12-bit), with
+//    hysteresis so notes don't flip between neighbours.
+//  * Speed: time constant of the correction (0 = slow/natural, 100 = hard snap).
+//    It smooths the sung note *centre*; shift = target - centre, so slow speeds
+//    keep vibrato and slides on top of a corrected centre, hard snap flattens them.
+//  * Humanize: softens correction of small deviations (keeps natural drift).
+//  * Shifter: dual-tap crossfaded delay line whose grain length tracks a
+//    multiple of the detected period (pitch-synchronous -> no comb phasing on
+//    sustained notes). Falls back to a clean pure delay when no shift is needed.
+//  * Latency: fixed (16 ms), reported always so timing never jumps when TUNE
+//    is switched; with TUNE off the path is a pure delay.
 class PitchSlot
 {
 public:
-    void prepare (double /*sampleRate*/, int /*maxBlock*/) {}
-    void reset() noexcept {}
-    int getLatencySamples() const noexcept { return 0; }
-    void process (float* const* /*ch*/, int /*numCh*/, int /*n*/) noexcept {}
+    void prepare (double sampleRate, int /*maxBlock*/)
+    {
+        fs = (float) sampleRate;
+        L = std::max (16, (int) std::lround (0.016 * sampleRate));
+        wMax = 2.0f * ((float) L - 2.0f);
+        int size = 1;
+        while (size < 2 * L + 16) size <<= 1;
+        mask = size - 1;
+        for (auto& b : buf) b.assign ((size_t) size, 0.0f);
 
-    // Pitch readout for the GUI dial (phase 2). -1 = no pitch detected.
-    float getDetectedMidiNote() const noexcept { return -1.0f; }
+        dec = std::max (1, (int) std::lround (sampleRate / 12000.0));
+        fsd = fs / (float) dec;
+        N = (int) (0.020f * fsd);
+        tauMax = (int) (fsd / 70.0f);
+        tauMin = std::max (2, (int) (fsd / 1100.0f));
+        hop = std::max (1, (int) (0.0033f * fsd));
+        detSize = 1;
+        while (detSize < N + tauMax + 4) detSize <<= 1;
+        det.assign ((size_t) detSize, 0.0f);
+        diff.assign ((size_t) tauMax + 2, 0.0f);
+        lp1.c = makeBiquad (FType::LowPass, sampleRate, 2200.0, 0.707);
+        lp2.c = lp1.c;
+        reset();
+    }
+
+    void reset() noexcept
+    {
+        for (auto& b : buf) std::fill (b.begin(), b.end(), 0.0f);
+        std::fill (det.begin(), det.end(), 0.0f);
+        lp1.reset(); lp2.reset();
+        wp = 0; detW = 0; decCount = 0; hopCount = 0;
+        phase = 0.0f; W = wMax; wTarget = wMax;
+        shift = 0.0f; shiftTarget = 0.0f; mix = 0.0f;
+        curTarget = -1; unvoicedHops = 0; centre = 0.0f; detectedMidi = -1.0f; outMidi = -1.0f; voiced = false; periodic = false;
+    }
+
+    int getLatencySamples() const noexcept { return L; }
+    float getDetectedMidiNote() const noexcept { return voiced ? detectedMidi : -1.0f; }
+    float getCorrectedMidiNote() const noexcept { return voiced ? detectedMidi + shift : -1.0f; }
+
+    void process (float* const* ch, int numCh, int n, bool on, int noteMask, float speed01, float human01) noexcept
+    {
+        noteMask &= 0xFFF;
+        if (noteMask == 0) noteMask = 0xFFF;
+        // Speed sets how fast the *note centre* is pulled to the target. The shift
+        // is target - smoothed(detected pitch), so faster wiggles (vibrato, slides)
+        // ride on top at slow speeds and are flattened at hard snap.
+        const float tauCentre = 0.004f + 0.40f * (1.0f - speed01) * (1.0f - speed01);
+        const float kCentre = std::exp (-((float) hop / fsd) / tauCentre);
+        const float kShift = onePoleCoeff (0.004f, fs); // de-zipper only
+        const float kMix = onePoleCoeff (0.008f, fs);
+        const float kW = onePoleCoeff (0.03f, fs);
+
+        for (int i = 0; i < n; ++i)
+        {
+            // write + detection feed
+            float mono = 0.0f;
+            for (int c = 0; c < numCh; ++c) { buf[(size_t) c][(size_t) wp] = ch[c][i]; mono += ch[c][i]; }
+            mono /= (float) numCh;
+            const float f = lp2.process (lp1.process (mono, 0), 0);
+            if (++decCount >= dec)
+            {
+                decCount = 0;
+                det[(size_t) detW] = f;
+                detW = (detW + 1) & (detSize - 1);
+                if (++hopCount >= hop) { hopCount = 0; if (on) analyse (noteMask, human01, kCentre); else { voiced = false; periodic = false; shiftTarget = 0.0f; } }
+            }
+
+            shift = shiftTarget + kShift * (shift - shiftTarget);
+            // shift only periodic (voiced) frames; consonants, breaths and plosives
+            // pass through the clean delay so transients aren't doubled or moved
+            const float wantMix = (periodic && std::abs (shift) > 0.004f) ? 1.0f : 0.0f;
+            mix = wantMix + kMix * (mix - wantMix);
+            W = wTarget + kW * (W - wTarget);
+
+            const float ratio = std::exp2 (shift / 12.0f);
+            phase += (1.0f - ratio) / W;
+            phase -= std::floor (phase);
+            const float p2 = phase + 0.5f - std::floor (phase + 0.5f);
+            const float d1 = (float) L + (phase - 0.5f) * W;
+            const float d2 = (float) L + (p2 - 0.5f) * W;
+            const float s1 = std::sin (kPi * phase), s2 = std::sin (kPi * p2);
+            const float g1 = s1 * s1, g2 = s2 * s2;
+
+            for (int c = 0; c < numCh; ++c)
+            {
+                const auto& b = buf[(size_t) c];
+                const float dry = b[(size_t) ((wp - L) & mask)];
+                float y = dry;
+                if (mix > 1.0e-4f)
+                {
+                    const float sh = g1 * read (b, d1) + g2 * read (b, d2);
+                    y = dry + mix * (sh - dry);
+                }
+                ch[c][i] = y;
+            }
+            wp = (wp + 1) & mask;
+        }
+    }
+
+private:
+    float read (const std::vector<float>& b, float d) const noexcept
+    {
+        const float pos = (float) wp - d;
+        const float fl = std::floor (pos);
+        const int i0 = (int) fl;
+        const float t = pos - fl;
+        // 4-point cubic (Hermite)
+        const float xm1 = b[(size_t) ((i0 - 1) & mask)], x0 = b[(size_t) (i0 & mask)];
+        const float x1 = b[(size_t) ((i0 + 1) & mask)], x2 = b[(size_t) ((i0 + 2) & mask)];
+        const float c1 = 0.5f * (x1 - xm1), c2 = xm1 - 2.5f * x0 + 2.0f * x1 - 0.5f * x2;
+        const float c3 = 0.5f * (x2 - xm1) + 1.5f * (x0 - x1);
+        return ((c3 * t + c2) * t + c1) * t + x0;
+    }
+
+    void analyse (int noteMask, float human01, float kCentre) noexcept
+    {
+        // window: the newest N samples, compared against copies tau samples
+        // older (so the analysis centre is ~N/2 + tau/2 in the past, not N/2 + tauMax)
+        const int start = (detW - N) & (detSize - 1);
+        auto x = [&] (int k) { return det[(size_t) ((start + k) & (detSize - 1))]; };
+        float energy = 0.0f;
+        for (int k = 0; k < N; ++k) energy += x (k) * x (k);
+        const float rms = std::sqrt (energy / (float) N);
+
+        float tauEst = -1.0f;
+        if (rms > 0.003f)
+        {
+            float running = 0.0f;
+            diff[0] = 1.0f;
+            for (int tau = 1; tau <= tauMax; ++tau)
+            {
+                float s = 0.0f;
+                for (int k = 0; k < N; ++k) { const float d = x (k) - x (k - tau); s += d * d; }
+                running += s;
+                diff[(size_t) tau] = running > 0.0f ? s * (float) tau / running : 1.0f;
+            }
+            // first dip under the threshold (classic YIN); otherwise accept the
+            // global minimum when it is still clearly periodic (breathy voices)
+            int pick = -1;
+            for (int tau = tauMin; tau < tauMax; ++tau)
+                if (diff[(size_t) tau] < 0.15f)
+                {
+                    while (tau + 1 < tauMax && diff[(size_t) tau + 1] < diff[(size_t) tau]) ++tau;
+                    pick = tau;
+                    break;
+                }
+            if (pick < 0)
+            {
+                int best = tauMin;
+                for (int tau = tauMin; tau < tauMax; ++tau)
+                    if (diff[(size_t) tau] < diff[(size_t) best]) best = tau;
+                if (diff[(size_t) best] < 0.3f && best + 1 < tauMax) pick = best;
+            }
+            if (pick > 0)
+            {
+                const float a = diff[(size_t) pick - 1], b = diff[(size_t) pick], c = diff[(size_t) pick + 1];
+                const float den = a - 2.0f * b + c;
+                tauEst = (float) pick + (std::abs (den) > 1.0e-9f ? 0.5f * (a - c) / den : 0.0f);
+            }
+        }
+
+        periodic = tauEst > 0.0f;
+        if (tauEst <= 0.0f)
+        {
+            // short dropouts (consonants, breathy frames) keep the last shift so
+            // slow speeds don't sag back to the uncorrected pitch mid-note
+            if (++unvoicedHops * hop > (int) (0.12f * fsd))
+            {
+                voiced = false;
+                shiftTarget = 0.0f;
+            }
+            return;
+        }
+        const float hz = fsd / tauEst;
+        const float midi = 69.0f + 12.0f * std::log2 (hz / 440.0f);
+        if (! voiced || unvoicedHops * hop > (int) (0.05f * fsd) || std::abs (midi - centre) > 5.0f)
+            centre = midi; // new phrase or octave jump: start the centre on the note
+        else
+            centre = midi + kCentre * (centre - midi);
+        unvoicedHops = 0;
+        voiced = true;
+        detectedMidi = midi;
+
+        // nearest enabled note, with hysteresis
+        auto allowed = [&] (int m) { return ((noteMask >> (((m % 12) + 12) % 12)) & 1) != 0; };
+        if (curTarget < 0 || ! allowed (curTarget) || std::abs (centre - (float) curTarget) > 0.62f)
+        {
+            int best = (int) std::lround (centre);
+            float bestD = 99.0f;
+            for (int m = (int) std::lround (centre) - 6; m <= (int) std::lround (centre) + 6; ++m)
+                if (allowed (m) && std::abs ((float) m - centre) < bestD) { bestD = std::abs ((float) m - centre); best = m; }
+            curTarget = best;
+        }
+        float dev = (float) curTarget - centre;
+        dev *= 1.0f - human01 * 0.85f * std::exp (-(dev * dev) / (0.15f * 0.15f)); // spare drift within ~15 ct
+        shiftTarget = std::clamp (dev, -6.0f, 6.0f);
+
+        // pitch-synchronous grain: W = 2k periods, <= wMax
+        const float P = fs / hz;
+        const float k = std::floor (wMax / (2.0f * P));
+        wTarget = k >= 1.0f ? 2.0f * k * P : wMax;
+    }
+
+    struct Lp { BiquadCoeffs c; float s1 = 0, s2 = 0;
+        float process (float x, int) noexcept { const float y = c.b0 * x + s1; s1 = c.b1 * x - c.a1 * y + s2; s2 = c.b2 * x - c.a2 * y; return y; }
+        void reset() noexcept { s1 = s2 = 0; } };
+
+    float fs = 48000.0f, fsd = 12000.0f, wMax = 1000.0f, W = 1000.0f, wTarget = 1000.0f;
+    int L = 576, mask = 2047, wp = 0;
+    std::array<std::vector<float>, kMaxCh> buf;
+    int dec = 4, N = 480, tauMax = 184, tauMin = 10, hop = 64, detSize = 1024, detW = 0, decCount = 0, hopCount = 0;
+    std::vector<float> det, diff;
+    Lp lp1, lp2;
+    float phase = 0.0f, shift = 0.0f, shiftTarget = 0.0f, mix = 0.0f;
+    int curTarget = -1, unvoicedHops = 0;
+    float centre = 0.0f;
+    float detectedMidi = -1.0f, outMidi = -1.0f;
+    bool voiced = false, periodic = false;
 };
 } // namespace cb::dsp

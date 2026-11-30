@@ -6,12 +6,12 @@ DAW is Fender Studio Pro. C++ / JUCE 9, CMake.
 
 ![GUI](docs/vocal-era-gui.png)
 
-**Phase 1 (this build):** full chain without pitch correction, "car radio v2"
-chrome GUI with screen modes (boot, clickable 8-band EQ, meters, section
-details, TUNE), era presets, VST3 (Linux verified), CI for macOS AU/VST3 and
-Windows VST3.
-**Phase 2:** pitch correction DSP + Auto Key detection. The TUNE screen UI
-(keyboard, key/scale, Speed, Humanize) and its parameters already exist.
+**This build:** full chain including a first real pitch corrector (TUNE),
+"car radio v2" chrome GUI with screen modes (boot, clickable 8-band EQ,
+meters, section details, TUNE with live pitch trace), era presets, VST3
+(Linux verified), CI for macOS AU/VST3 and Windows VST3.
+**Next:** Auto Key detection (the AUTO KEY key is UI-only for now), tune
+voicing by ear. Offline listening-test renders live in `docs/audio-tests/`.
 
 ### The panel
 * **6 big knobs:** MIC (steps through the 6 mic models), DRIVE, SMOOTH |
@@ -38,7 +38,9 @@ Windows VST3.
 
 ```
 Input trim
- -> [Pitch correction slot - phase 2, pass-through now]
+ -> TUNE       pitch correction (YIN detection, key/scale snap, Speed = how
+                             fast the note centre is pulled in, Humanize = spare
+                             small drift; pitch-synchronous delay-line shifter)
  -> RIDE       vocal rider  (slow gain riding toward a target, +/- range,
                              frozen in silence so it never pumps the room up)
  -> Mic character model     (6 own designs: EQ voicing + proximity + harmonics)
@@ -48,14 +50,15 @@ Input trim
                              FET: peak, fast, tight knee, a touch of grit /
                              VOX: one-knob leveller, auto makeup, gated
                              release, downward expander, soft-knee limiter)
- -> DRIVE      saturation   (Tape / Tube / Console, 4x oversampled)
+ -> DRIVE      saturation   (Tape / Tube / Console, 8x oversampled)
  -> Tone       TONE tilt + Low cut, WARMTH shelf, PRESENCE bell, AIR shelf + 4-band EQ
  -> ECHO       tape echo    (tempo sync, glide, wow/flutter, filtered +
                              saturated feedback, auto-duck from dry vocal)
  -> SPACE      reverb       (Plate: diffused 8-line FDN / Spring: dispersive
                              allpass loop; auto-duck from dry vocal)
  -> WIDTH      Micro Shift (dual +/- cents voices) / Doubler / Wide (M/S)
- -> MIX (latency-aligned dry/wet) -> OUTPUT -> BYPASS (click-free crossfade)
+ -> MIX (latency-aligned dry/wet) -> OUTPUT -> safety ceiling (soft knee
+    above -1 dBFS, never over 0 dBFS) -> BYPASS (click-free crossfade)
 ```
 
 ### Macros vs Advanced
@@ -91,8 +94,9 @@ Bright Condenser, Phone. See `Source/dsp/MicModel.h`.
   Host blocks larger than the prepared size are split.
 * Parameter smoothing: per-sample gain smoothing, plus filter coefficients
   recomputed every 32 samples from smoothed (log-frequency) values.
-* Latency: oversampler latency (6 samples @ 48 kHz, integer) is reported via
-  `setLatencySamples`. The dry path for Mix/Bypass is delayed to match, and
+* Latency: 16 ms TUNE look-behind (768 samples @ 48 kHz) + oversampler and
+  width latency = 774 samples @ 48 kHz (16.1 ms), constant whether TUNE is on or off,
+  reported via `setLatencySamples`. The dry path for Mix/Bypass is delayed to match, and
   the host-bypass path (`processBlockBypassed`) is delayed too.
 * State: APVTS XML (+ current era) in `get/setStateInformation`.
 * Layouts: mono->mono and stereo->stereo.
@@ -118,20 +122,24 @@ Linux VST3, pluginval strictness 10 + auval on each).
 ## Verification (Linux dev box)
 * Build: no errors, no warnings in project code.
 * pluginval 1.0.4, strictness 10, VST3: **SUCCESS** (report in `docs/pluginval/`).
-* CuzziDspCheck: Vox level-hold / limiter / expander, rider range, micro-shift
+* CuzziDspCheck: TUNE (20-cent-sharp A4 lands on 440 Hz at hard and medium
+  speed, no discontinuities; tune-off path is a pure delay), Vox level-hold / limiter / expander, rider range, micro-shift
   pitch accuracy + mono compatibility, latency alignment, every era x mono/stereo, mic/sat/comp/
   reverb sweeps, extreme + random parameter fuzz with odd block sizes, all
   finite and bounded. About 3% of one core for stereo 48 kHz (Modern Trap).
 
 ## Stubbed / rough in phase 1
-* Pitch correction: slot + TUNE screen UI only (phase 2). The KEY readout shows the TUNE key/scale setting.
+* Pitch correction is a first version: held notes land within ~4-7 cents,
+  but note transitions at hard snap and very breathy/low notes need listening.
+  Auto Key is not implemented yet. The KEY readout shows the TUNE key/scale setting.
 * Sound voicing (mic curves, era tables, macro curves, gain staging) is a
   first pass written from engineering targets, not yet tuned by ear on real
   vocals. Some eras run a few dB hotter than the input. Needs Ike's ears.
 * Reverbs and tape echo are solid but basic (no tape hiss/age, the spring is
   a simplified model). Echo filter coefficients update per block, so very fast
   automation of echo filters can zipper slightly.
-* Mic harmonic shaper runs at base rate (light amounts, some aliasing possible when Color is pushed).
+* Mic harmonic shaper runs at base rate but only on a copy band-limited below
+  fs/6, so its 2nd/3rd harmonics never fold back (no aliasing, no latency).
 * GUI: fixed size 1000x460 (no resize/zoom yet). Fonts are embedded (Barlow
   Semi Condensed, Yellowtail) so it looks the same on every OS. No preset
   save/browse beyond the host's own. Auto Key is an animation stub.

@@ -48,6 +48,9 @@ public:
         setTargets (micProfile (0), 0.5f, 0.5f);
         for (auto& s : sm) s.snap();
         dc.prepare (sampleRate);
+        const double hc = std::min (7000.0, sampleRate / 6.5); // 4th-order Butterworth
+        hLp[0].set (FType::LowPass, sampleRate, hc, 0.5412);
+        hLp[1].set (FType::LowPass, sampleRate, hc, 1.3066);
         updateFilters();
         reset();
     }
@@ -55,6 +58,7 @@ public:
     void reset() noexcept
     {
         for (auto& f : filters) f.reset();
+        for (auto& f : hLp) f.reset();
         dc.reset();
     }
 
@@ -86,8 +90,11 @@ public:
                     // extra band-limiting (phone) is always running and crossfaded in
                     const float xb = filters[7].process (filters[6].process (x, c), c);
                     x += bl * (xb - x);
-                    // light harmonic flavour (even via x^2, odd via x^3)
-                    const float t = std::clamp (x, -1.5f, 1.5f);
+                    // light harmonic flavour (even via x^2, odd via x^3). The shaper
+                    // only hears a copy band-limited below fs/6, so the 2nd and 3rd
+                    // harmonics it adds always land below Nyquist (no aliasing, no
+                    // oversampling latency); the dry signal itself stays full-band.
+                    const float t = std::clamp (hLp[1].process (hLp[0].process (x, c), c), -1.5f, 1.5f);
                     x = x + e * t * t - o * t * t * t * 0.33f;
                     d[i] = dc.process (x, c);
                 }
@@ -135,6 +142,7 @@ private:
     double sr = 44100.0;
     std::array<BlockSmoother, kNumSm> sm;
     std::array<Biquad, kNumFilters> filters;
+    std::array<Biquad, 2> hLp; // band-limits what the harmonic shaper hears
     DcBlocker dc;
 };
 } // namespace cb::dsp

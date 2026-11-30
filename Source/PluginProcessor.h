@@ -63,7 +63,7 @@ public:
     struct Meters
     {
         std::atomic<float> inPeak { 0.0f }, outPeak { 0.0f }, compGrDb { 0.0f },
-                           deessGrDb { 0.0f }, resCutDb { 0.0f }, rideDb { 0.0f }, bpm { 120.0f }, echoMs { 375.0f };
+                           deessGrDb { 0.0f }, resCutDb { 0.0f }, rideDb { 0.0f }, pitchIn { -1.0f }, pitchOut { -1.0f }, bpm { 120.0f }, echoMs { 375.0f };
         std::atomic<bool> hostHasTempo { false }, hostPlaying { false };
     } meters;
 
@@ -74,6 +74,7 @@ private:
     cb::VocalChain chain;
     cb::dsp::UiSounds uiSounds;
     std::atomic<bool> uiSoundsEnabled { true };
+    std::atomic<int> tuneMaskAtomic { 0xFFF };
     std::unique_ptr<juce::PropertiesFile> globalSettings;
     cb::ChainParams params;
     std::atomic<int> currentEra { 2 };
@@ -94,7 +95,8 @@ private:
             *echoSync, *echoNote, *echoTime, *echoFeedback, *echoLowCut, *echoHighCut, *echoWow, *echoDuck,
             *spaceType, *spaceDecay, *spacePreDelay, *spaceDamp, *spaceDuck,
             *dblDelay, *dblDetune, *widthMode, *widthLowCut,
-            *ride, *rideTarget, *rideSpeed, *toneTilt;
+            *ride, *rideTarget, *rideSpeed, *toneTilt,
+            *tuneOn, *tuneSpeed, *tuneHumanize;
     } raw {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalEraProcessor)

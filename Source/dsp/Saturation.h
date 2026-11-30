@@ -6,7 +6,7 @@
 
 namespace cb::dsp
 {
-// DRIVE: oversampled (4x, polyphase IIR, integer latency) saturation with
+// DRIVE: oversampled (8x, polyphase IIR, integer latency) saturation with
 // three flavours:
 //   Tape    - symmetric soft compression with a pre/de-emphasis tilt
 //   Tube    - biased (asymmetric) curve for even harmonics
@@ -20,7 +20,7 @@ public:
     {
         numCh = std::max (1, numChannels);
         oversampler = std::make_unique<juce::dsp::Oversampling<float>> (
-            (size_t) numCh, 2, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
+            (size_t) numCh, 3, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
         oversampler->initProcessing ((size_t) maxBlock);
         const float osRate = (float) sampleRate * 4.0f;
         driveSm.reset (osRate, 0.03);
