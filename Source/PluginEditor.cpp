@@ -162,7 +162,7 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
                "FULL 8-BAND EQ ON THE EQ SCREEN");
     addDetail ("ECHO", Items { { echoSync, "SYNC" }, { echoNote, "NOTE" }, { echoTime, "TIME" }, { echoFeedback, "FDBK" },
                                { echoLowCut, "LO CUT" }, { echoHighCut, "HI CUT" }, { echoWow, "WOW" }, { echoDuck, "DUCK" } });
-    addDetail ("SPACE", Items { { spaceType, "TYPE" }, { spaceDecay, "DECAY" }, { spacePreDelay, "PRE-DELAY" }, { spaceDamp, "DAMP" }, { spaceDuck, "DUCK" } });
+    addDetail ("SPACE", Items { { spaceType, "TYPE" }, { spaceDecay, "DECAY" }, { spacePreDelay, "PRE-DELAY" }, { spaceDamp, "DAMP" }, { spaceDuck, "DUCK" }, { spaceLowCut, "LOW CUT" } });
     addDetail ("WIDTH", Items { { widthMode, "MODE" }, { dblDetune, "DETUNE" }, { dblDelay, "DELAY" }, { widthLowCut, "TONE (LOW CUT)" } });
     addDetail ("RIDE", Items { { ride, "AMOUNT" }, { rideTarget, "TARGET" }, { rideSpeed, "SPEED" } },
                "VOCAL RIDER: RIDES LEVEL BEFORE THE MIC STAGE");
@@ -214,8 +214,24 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
     };
     addAndMakeVisible (tuneKey);
     autoKey.getProperties().set ("cbDome", true);
-    autoKey.setTooltip ("AUTO KEY: detect key/scale from the beat (phase 2)");
-    autoKey.onClick = [this] { proc.triggerUiSound (UiSound::Clunk); startAutoKey(); };
+    autoKey.setTooltip ("AUTO KEY: listen to the sidechain (beat) and suggest keys. Press again to cycle the suggestions");
+    autoKey.onClick = [this]
+    {
+        proc.triggerUiSound (UiSound::Clunk);
+        if (tuneScreen.isAutoKeyBusy()) { autoKey.setToggleState (true, juce::dontSendNotification); return; }
+        if (proc.getKeyResult().ok)
+        {
+            proc.cycleKeyCandidate();
+            showDialScreen (kTuneScreen);
+            tuneScreen.refreshChips();
+            autoKey.setToggleState (false, juce::dontSendNotification);
+            const auto& r = proc.getKeyResult();
+            const int i = proc.getKeyCandidateIndex();
+            if (i >= 0) toast ("KEY  " + cb::dsp::KeyDetector::name (r.candidates[(size_t) i], false).toUpperCase());
+            return;
+        }
+        startAutoKey();
+    };
     addAndMakeVisible (autoKey);
 
     powerLamp.setTooltip ("Power: lamp lit = active, click to bypass");

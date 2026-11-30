@@ -72,6 +72,7 @@ public:
     void skipBoot();
     cb::ui::BootScreen& getBootScreen() { return boot; }
     cb::ui::EqScreen& getEqScreen() { return eqScreen; }
+    cb::ui::TuneScreen& getTuneScreen() { return tuneScreen; }
 
     static constexpr int kWidth = cb::ui::layout::width, kHeight = cb::ui::layout::height;
 

@@ -63,6 +63,34 @@ private:
 };
 
 //==============================================================================
+// A clickable key candidate on the VFD ("F MIN 41%").
+class KeyChip : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    juce::String text, sub;
+    bool selected = false;
+    std::function<void()> onClick;
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override { if (onClick) onClick(); }
+};
+
+// REF readout: A440 = "0c", AUTO = live estimate, MANUAL = drag to set.
+class RefCents : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit RefCents (VocalEraProcessor& p) : proc (p) {}
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    void mouseUp (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
+private:
+    VocalEraProcessor& proc;
+    float dragStart = 0.0f;
+    bool dragging = false;
+};
+
+//==============================================================================
 // TUNE screen (UI for the phase-2 pitch module): key + scale, glowing
 // keyboard, live pitch graph area, Speed / Humanize, Tune on/off, and the
 // Auto Key "listening" animation (stub - detection lands in phase 2).
@@ -78,6 +106,7 @@ public:
 
     void startAutoKey();
     bool isAutoKeyBusy() const noexcept { return autoKeyStart > 0.0; }
+    void refreshChips();
     std::function<void()> onAutoKeyFinished;
     std::function<void()> onTick;
 
@@ -92,7 +121,14 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> keyAtt, scaleAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> speedAtt, humAtt;
-    juce::Rectangle<int> graphArea;
+    juce::ComboBox refBox;
+    RefCents refCents { proc };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> refAtt;
+    std::array<KeyChip, 4> chips;
+    KeyChip relisten;
+    juce::String keyStatus;
+    int seenKeyVersion = -1;
+    juce::Rectangle<int> graphArea, chipRow;
     bool syncingCombos = true;
     double shownAt = 0.0, autoKeyStart = 0.0;
     float phase = 0.0f;

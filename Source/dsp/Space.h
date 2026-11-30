@@ -50,6 +50,7 @@ public:
         duck.prepare (sampleRate);
         levelSm.reset (sampleRate, 0.05);
         inBand[0].set (FType::HighPass, sr, 120.0, 0.7);
+        lowCutHz = 120.0f;
         inBand[1].set (FType::LowPass, sr, 9000.0, 0.7);
         springBand[0].set (FType::HighPass, sr, 180.0, 0.7);
         springBand[1].set (FType::LowPass, sr, 4200.0, 0.7);
@@ -72,8 +73,17 @@ public:
     }
 
     void process (const float* const* in, int numCh, int n, const float* key, float* const* out,
-                  float amount01, int type, float decaySec, float preDelayMs, float damp01, float duck01) noexcept
+                  float amount01, int type, float decaySec, float preDelayMs, float damp01, float duck01,
+                  float lowCut = 120.0f) noexcept
     {
+        // return low-cut (the reverb is linear, so cutting its input = cutting its return)
+        lowCut = std::clamp (lowCut, 20.0f, 500.0f);
+        if (std::abs (lowCut - lowCutHz) > 0.25f)
+        {
+            // glide (per block) so sweeping the control never zippers
+            lowCutHz += std::clamp (lowCut - lowCutHz, -0.35f * lowCutHz, 0.35f * lowCutHz);
+            inBand[0].set (FType::HighPass, sr, lowCutHz, 0.7);
+        }
         levelSm.setTargetValue (std::pow (amount01, 1.2f) * 0.8f);
         const float rt = std::max (0.1f, decaySec * (0.6f + 0.4f * amount01));
         const float pd = std::clamp (preDelayMs * 0.001f * sr, 2.0f, (float) preDelay[0].capacity());
@@ -191,6 +201,7 @@ private:
     std::array<float, 2> springDamp {};
     std::array<Biquad, 2> inBand, springBand;
     DuckGain duck;
+    float lowCutHz = 120.0f;
     juce::SmoothedValue<float> levelSm;
 };
 } // namespace cb::dsp

@@ -23,6 +23,7 @@ struct ChainParams
     float inTrimDb = 0.0f;
     float ride = 0.35f, rideTarget = -18.0f, rideSpeed = 0.5f;
     bool tuneOn = false; int tuneMask = 0xFFF; float tuneSpeed = 0.5f, tuneHumanize = 0.2f;
+    int tuneRefMode = 0; float tuneRefCents = 0.0f; // 0 A440, 1 auto (from the singer), 2 manual
     int   mic = 0;      float micProx = 0.5f, micColor = 0.5f;
     float tame = 0.3f,  deessFreq = 6500.0f, deessRange = 10.0f;
     float smoothRes = 0.25f, resDepth = 8.0f, resSpeed = 0.5f, resSharp = 0.5f;
@@ -33,7 +34,7 @@ struct ChainParams
     float echo = 0.15f, echoMs = 375.0f, echoFeedback = 0.35f, echoLowCut = 200.0f, echoHighCut = 4500.0f,
           echoWow = 0.25f, echoDuck = 0.4f;
     float space = 0.25f; int spaceType = 0;
-    float spaceDecay = 1.8f, spacePreDelay = 20.0f, spaceDamp = 0.4f, spaceDuck = 0.3f;
+    float spaceDecay = 1.8f, spacePreDelay = 20.0f, spaceDamp = 0.4f, spaceDuck = 0.3f, spaceLowCut = 120.0f;
     float width = 0.35f, dblDelay = 12.0f, dblDetune = 9.0f, widthLowCut = 250.0f; int widthMode = 0;
     float mix = 1.0f, outputDb = 0.0f;
     bool bypass = false;
@@ -43,6 +44,7 @@ struct ChainMeters
 {
     float inPeak = 0.0f, outPeak = 0.0f, compGrDb = 0.0f, deessGrDb = 0.0f, resCutDb = 0.0f, rideDb = 0.0f;
     float pitchIn = -1.0f, pitchOut = -1.0f;   // MIDI note numbers, -1 = unvoiced
+    float tuneRefCents = 0.0f, tuneAutoRefCents = 0.0f, tuneAutoRefConf = 0.0f;
 };
 
 // The whole Vocal Era signal path. Order (phase 1):

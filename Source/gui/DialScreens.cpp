@@ -211,6 +211,84 @@ void GlowKeyboard::paint (juce::Graphics& g)
 }
 
 //==============================================================================
+void KeyChip::paint (juce::Graphics& g)
+{
+    auto b = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (selected ? amber.withAlpha (0.85f) : juce::Colour (0xaa061008));
+    g.fillRoundedRectangle (b, 4.0f);
+    g.setColour (selected ? amber : green.withAlpha (0.7f));
+    g.drawRoundedRectangle (b, 4.0f, 1.0f);
+    g.setColour (selected ? juce::Colours::black : green);
+    g.setFont (font (10.5f));
+    if (sub.isEmpty())
+        g.drawText (text, b, juce::Justification::centred, false);
+    else
+    {
+        auto r = b.reduced (4.0f, 0.0f);
+        g.drawText (text, r, juce::Justification::centredLeft, false);
+        g.setColour (selected ? juce::Colours::black.withAlpha (0.7f) : green.withAlpha (0.65f));
+        g.drawText (sub, r, juce::Justification::centredRight, false);
+    }
+}
+
+//==============================================================================
+static int refModeOf (VocalEraProcessor& p) { return juce::roundToInt (p.apvts.getRawParameterValue (pid::tuneRefMode)->load()); }
+
+void RefCents::paint (juce::Graphics& g)
+{
+    const int mode = refModeOf (proc);
+    float cents = 0.0f;
+    juce::Colour c = greenDim.brighter (0.3f);
+    if (mode == 1) { cents = proc.meters.tuneAutoRefCents.load(); c = proc.meters.tuneAutoRefConf.load() > 0.18f ? amber : amber.withAlpha (0.55f); }
+    else if (mode == 2) { cents = proc.apvts.getRawParameterValue (pid::tuneRefCents)->load(); c = green; }
+    auto b = getLocalBounds().toFloat().reduced (0.5f);
+    g.setColour (juce::Colour (0xaa061008));
+    g.fillRoundedRectangle (b, 3.0f);
+    g.setColour (c.withAlpha (0.6f));
+    g.drawRoundedRectangle (b, 3.0f, 1.0f);
+    g.setColour (c);
+    g.setFont (font (11.5f));
+    const int ci = juce::roundToInt (cents);
+    g.drawText ((ci > 0 ? "+" : "") + juce::String (ci) + "c", b, juce::Justification::centred, false);
+}
+
+void RefCents::mouseDown (const juce::MouseEvent&)
+{
+    if (refModeOf (proc) != 2) return;
+    dragging = true;
+    dragStart = proc.apvts.getRawParameterValue (pid::tuneRefCents)->load();
+    if (auto* prm = proc.apvts.getParameter (pid::tuneRefCents)) prm->beginChangeGesture();
+}
+
+void RefCents::mouseDrag (const juce::MouseEvent& e)
+{
+    if (! dragging) return;
+    const float fine = e.mods.isShiftDown() ? 0.1f : 0.5f;
+    const float v = juce::jlimit (-50.0f, 50.0f, dragStart + fine * (float) (e.getDistanceFromDragStartX() - e.getDistanceFromDragStartY()));
+    if (auto* prm = proc.apvts.getParameter (pid::tuneRefCents)) prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+    repaint();
+}
+
+void RefCents::mouseUp (const juce::MouseEvent&)
+{
+    if (! dragging) return;
+    dragging = false;
+    if (auto* prm = proc.apvts.getParameter (pid::tuneRefCents)) prm->endChangeGesture();
+}
+
+void RefCents::mouseDoubleClick (const juce::MouseEvent&)
+{
+    if (refModeOf (proc) != 2) return;
+    if (auto* prm = proc.apvts.getParameter (pid::tuneRefCents))
+    {
+        prm->beginChangeGesture();
+        prm->setValueNotifyingHost (prm->convertTo0to1 (0.0f));
+        prm->endChangeGesture();
+    }
+    repaint();
+}
+
+//==============================================================================
 TuneScreen::TuneScreen (VocalEraProcessor& p) : proc (p)
 {
     histIn.fill (-1.0f);
@@ -247,10 +325,55 @@ TuneScreen::TuneScreen (VocalEraProcessor& p) : proc (p)
     speedAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, pid::tuneSpeed, speed);
     humAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, pid::tuneHumanize, humanize);
 
+    refBox.addItemList (tuneRefModeNames(), 1);
+    refBox.setTooltip ("Tuning reference: A440, AUTO (follows the singer's own reference) or MANUAL offset");
+    addAndMakeVisible (refBox);
+    refAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (proc.apvts, pid::tuneRefMode, refBox);
+    refCents.setTooltip ("Reference offset in cents (drag in MANUAL, double-click = 0)");
+    addAndMakeVisible (refCents);
+
+    for (int i = 0; i < (int) chips.size(); ++i)
+    {
+        chips[(size_t) i].onClick = [this, i]
+        {
+            proc.applyKeyCandidate (i);
+            if (onTick) onTick();
+            refreshChips();
+        };
+        addChildComponent (chips[(size_t) i]);
+    }
+    relisten.text = "NEW";
+    relisten.setTooltip ("Listen again");
+    relisten.onClick = [this] { startAutoKey(); };
+    addChildComponent (relisten);
+
     syncingCombos = false;
+    refreshChips();
 }
 
 TuneScreen::~TuneScreen() = default;
+
+void TuneScreen::refreshChips()
+{
+    const auto& r = proc.getKeyResult();
+    seenKeyVersion = proc.keyResultVersion();
+    const bool show = r.ok && ! isAutoKeyBusy();
+    for (size_t i = 0; i < chips.size(); ++i)
+    {
+        auto& c = chips[i];
+        const bool has = show && i < r.candidates.size();
+        c.setVisible (has);
+        if (! has) continue;
+        c.text = dsp::KeyDetector::name (r.candidates[i]);
+        c.sub = juce::String (juce::roundToInt (r.candidates[i].confidence * 100.0f)) + "%";
+        c.selected = (int) i == proc.getKeyCandidateIndex();
+        c.setTooltip (dsp::KeyDetector::name (r.candidates[i], false) + ", confidence "
+                      + c.sub + " (click to use; AUTO KEY cycles)");
+        c.repaint();
+    }
+    relisten.setVisible (show);
+    repaint();
+}
 
 void TuneScreen::resized()
 {
@@ -265,6 +388,12 @@ void TuneScreen::resized()
     r.removeFromTop (6);
 
     auto knobs = r.removeFromRight (120);
+    auto refRow = knobs.removeFromTop (18);
+    refRow.removeFromLeft (24); // "REF" label
+    refBox.setBounds (refRow.removeFromLeft (56));
+    refRow.removeFromLeft (3);
+    refCents.setBounds (refRow);
+    knobs.removeFromTop (2);
     auto kRow = knobs.withTrimmedBottom (13);
     speed.setBounds (kRow.removeFromLeft (60).reduced (1, 2));
     humanize.setBounds (kRow.reduced (1, 2));
@@ -273,6 +402,12 @@ void TuneScreen::resized()
     graphArea = r.removeFromTop (r.getHeight() * 42 / 100);
     r.removeFromTop (5);
     keyboard.setBounds (r);
+    chipRow = graphArea.reduced (3, 2).removeFromBottom (16);
+    auto row = chipRow;
+    relisten.setBounds (row.removeFromRight (30));
+    row.removeFromRight (3);
+    const int cw = (row.getWidth() - 9) / 4;
+    for (auto& c : chips) { c.setBounds (row.removeFromLeft (cw)); row.removeFromLeft (3); }
 }
 
 void TuneScreen::visibilityChanged()
@@ -284,11 +419,15 @@ void TuneScreen::visibilityChanged()
     }
     else if (autoKeyStart <= 0.0)
         stopTimer();
+    if (isVisible()) refreshChips();
 }
 
 void TuneScreen::startAutoKey()
 {
     autoKeyStart = juce::Time::getMillisecondCounterHiRes();
+    keyStatus = {};
+    proc.startKeyListening();
+    refreshChips();
     startTimerHz (30);
 }
 
@@ -304,16 +443,32 @@ void TuneScreen::timerCallback()
     if (autoKeyStart > 0.0)
     {
         const double t = (now - autoKeyStart) / 1000.0;
-        keyboard.listenSweep = t < 4.0 ? (float) std::fmod (t / 1.2, 1.0) : -1.0f;
-        if (t > 7.0)
+        keyboard.listenSweep = (float) std::fmod (t / 1.2, 1.0);
+        const float got = proc.keySecondsCollected();
+        // ~8 s of audio (or the buffer filled), or give up after 14 s
+        if (got >= 8.0f || (! proc.isKeyListening() && got > 0.5f) || t > 14.0)
         {
             autoKeyStart = 0.0;
             keyboard.listenSweep = -1.0f;
+            if (proc.keySecondsWithSignal() < 2.0f)
+            {
+                proc.finishKeyListening();
+                keyStatus = "NO SIGNAL - PLAY THE BEAT (SIDECHAIN) OR SING";
+            }
+            else
+            {
+                const auto& r = proc.finishKeyListening();
+                keyStatus = r.ok ? juce::String (proc.keySourceUsed() == 1 ? "FROM SIDECHAIN" : "FROM VOCAL")
+                                 : juce::String ("NOT SURE - TRY AGAIN");
+            }
+            refreshChips();
             if (onAutoKeyFinished) onAutoKeyFinished();
             if (! isVisible()) stopTimer();
         }
         keyboard.repaint();
     }
+    if (seenKeyVersion != proc.keyResultVersion()) refreshChips();
+    refCents.repaint();
     repaint (graphArea);
     if (now - shownAt < 600.0) repaint();
 }
@@ -342,12 +497,13 @@ void TuneScreen::paint (juce::Graphics& g)
     g.fillRoundedRectangle (ga, 4.0f);
     const int mask = proc.getTuneNoteMask();
     const float lo = centreNote - 4.5f, hi = centreNote + 4.5f;
+    const float refOff = proc.meters.tuneRefCents.load() * 0.01f; // lanes sit on the reference grid
     auto yFor = [&] (float m) { return ga.getBottom() - ga.getHeight() * (m - lo) / (hi - lo); };
     for (int nn = (int) std::ceil (lo); nn <= (int) std::floor (hi); ++nn)
     {
         const bool lit = (mask >> (((nn % 12) + 12) % 12)) & 1;
         g.setColour (lit ? amber.withAlpha (0.30f) : greenDim.withAlpha (0.30f));
-        g.fillRect (ga.getX() + 2.0f, yFor ((float) nn), ga.getWidth() - 4.0f, 1.0f);
+        g.fillRect (ga.getX() + 2.0f, yFor ((float) nn + refOff), ga.getWidth() - 4.0f, 1.0f);
     }
     auto trace = [&] (const std::array<float, kHistory>& h, juce::Colour c, float width)
     {
@@ -386,10 +542,30 @@ void TuneScreen::paint (juce::Graphics& g)
             msg = "LISTENING";
             for (int d = 0; d < 1 + ((int) (t * 3.0) % 3); ++d) msg << ".";
         }
-        else msg = "AUTO KEY: DETECTION COMING IN PHASE 2";
+        else msg = "LISTENING...";
+        msg << "  " << juce::String (proc.keySecondsCollected(), 1) << "s";
         g.setColour (amber);
         g.setFont (font (12.0f));
         g.drawText (msg, ga.reduced (6.0f, 2.0f), juce::Justification::topRight, false);
+    }
+    else if (keyStatus.isNotEmpty() || proc.getKeyResult().ok)
+    {
+        const auto& kr = proc.getKeyResult();
+        juce::String msg = keyStatus;
+        if (kr.ok)
+            msg << (msg.isEmpty() ? "" : "  ") << "TUNING " << (kr.tuningCents >= 0.0f ? "+" : "")
+                << juce::String (juce::roundToInt (kr.tuningCents)) << "c";
+        g.setColour (amber.withAlpha (0.9f));
+        g.setFont (font (10.5f));
+        g.drawText (msg, ga.reduced (6.0f, 2.0f), juce::Justification::topRight, false);
+    }
+
+    // REF label
+    {
+        auto kn = getLocalBounds().reduced (12, 8).withTrimmedTop (26).removeFromRight (120).removeFromTop (18);
+        g.setColour (green.withAlpha (0.85f));
+        g.setFont (font (11.0f));
+        g.drawText ("REF", kn.removeFromLeft (24), juce::Justification::centredLeft, false);
     }
 
     // power-on sweep when the screen opens

@@ -7,6 +7,9 @@
 #include "PluginProcessor.h"
 #include "dsp/Rider.h"
 #include "dsp/PitchSlot.h"
+#include "dsp/KeyDetector.h"
+#include "dsp/Space.h"
+#include "Parameters.h"
 #include "Parameters.h"
 #include "Eras.h"
 #include "dsp/Width.h"
@@ -56,6 +59,7 @@ static bool setLayout (VocalEraProcessor& p, int numCh)
     auto set = numCh == 1 ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
     juce::AudioProcessor::BusesLayout l;
     l.inputBuses.add (set);
+    l.inputBuses.add (juce::AudioChannelSet::disabled()); // sidechain (AUTO KEY)
     l.outputBuses.add (set);
     return p.setBusesLayout (l);
 }
@@ -319,6 +323,164 @@ int main()
             std::cout << "Tune off: impulse at " << at << " (reported latency " << ps.getLatencySamples() << ")" << std::endl;
             CHECK (at == ps.getLatencySamples(), "Tune-off path is not a pure delay of the reported latency");
         }
+    }
+
+    // 5d) AUTO KEY: candidate ranking on known progressions (incl. a +46 ct detuned one)
+    {
+        const float fs = 48000.0f;
+        auto progression = [fs] (std::vector<std::vector<int>> chords, float cents, float secPerChord)
+        {
+            std::vector<float> y;
+            for (int rep = 0; rep < 2; ++rep)
+                for (auto& ch : chords)
+                {
+                    const int len = (int) (secPerChord * fs);
+                    for (int i = 0; i < len; ++i)
+                    {
+                        const float t = (float) i / fs;
+                        float v = 0.0f;
+                        for (size_t k = 0; k < ch.size(); ++k)
+                        {
+                            const int midi = ch[k] + (k == 0 ? -12 : 0); // root doubled in the bass
+                            const float f0 = 440.0f * std::pow (2.0f, ((float) midi - 69.0f + cents * 0.01f) / 12.0f);
+                            for (int h = 1; h <= 6; ++h)
+                                if (f0 * (float) h < 5000.0f)
+                                    v += 0.08f / (float) h * std::sin (2.0f * juce::MathConstants<float>::pi * f0 * (float) h * t);
+                        }
+                        const float env = std::min (1.0f, std::min (t, secPerChord - t) / 0.02f);
+                        y.push_back (v * env);
+                    }
+                }
+            return y;
+        };
+        auto detect = [fs] (const std::vector<float>& y)
+        {
+            cb::dsp::KeyDetector kd;
+            kd.prepare (fs);
+            kd.startListening();
+            for (size_t pos = 0; pos < y.size(); pos += 512)
+            {
+                const float* chs[1] = { y.data() + pos };
+                kd.push (chs, 1, (int) std::min<size_t> (512, y.size() - pos), 1);
+            }
+            return kd.analyseCollected (0.0f);
+        };
+        auto describe = [] (const cb::dsp::KeyResult& r)
+        {
+            juce::String s;
+            for (auto& c : r.candidates) s << cb::dsp::KeyDetector::name (c) << " " << juce::roundToInt (c.confidence * 100) << "%  ";
+            return s;
+        };
+        auto has = [] (const cb::dsp::KeyResult& r, int key, int scale, size_t within)
+        {
+            for (size_t i = 0; i < r.candidates.size() && i < within; ++i)
+                if (r.candidates[i].key == key && r.candidates[i].scale == scale) return true;
+            return false;
+        };
+        // F minor: i - VI - III - VII  (Fm, Db, Ab, Eb)
+        const std::vector<std::vector<int>> fm { { 65, 68, 72 }, { 61, 65, 68 }, { 68, 72, 75 }, { 63, 67, 70 } };
+        // C major: I - IV - V - I
+        const std::vector<std::vector<int>> cmaj { { 60, 64, 67 }, { 65, 69, 72 }, { 67, 71, 74 }, { 60, 64, 67 } };
+        for (auto [label, chords, cents, k1, s1, k2, s2] : {
+                 std::tuple { "F minor prog", fm, 0.0f, 5, 1, 8, 0 },
+                 std::tuple { "F minor prog +46c", fm, 46.0f, 5, 1, 8, 0 },
+                 std::tuple { "C major prog", cmaj, 0.0f, 0, 0, 9, 1 } })
+        {
+            const auto r = detect (progression (chords, cents, 1.0f));
+            std::cout << "AutoKey " << label << ": tuning " << r.tuningCents << " ct, chips: " << describe (r) << std::endl;
+            CHECK (r.ok && r.candidates.size() >= 3 && r.candidates.size() <= 4, "AutoKey: expected 3-4 chips");
+            CHECK (has (r, k1, s1, 2) || has (r, k2, s2, 2), "AutoKey: true key not ranked in the top 2");
+            CHECK (has (r, k1, s1, 4) && has (r, k2, s2, 4), "AutoKey: relative major/minor pair missing from the chips");
+            bool sorted = true;
+            for (size_t i = 1; i < r.candidates.size(); ++i) sorted &= r.candidates[i].confidence <= r.candidates[i - 1].confidence;
+            CHECK (sorted, "AutoKey: chips not ordered by confidence");
+            CHECK (std::abs (r.tuningCents - cents) < 6.0f, "AutoKey: tuning estimate off");
+        }
+    }
+
+    // 5e) TUNE reference: a take sung consistently +46 ct sharp stays in tune with
+    //     itself in AUTO (no big shifts), while the A440 grid drags it ~46 ct
+    {
+        const float fs = 48000.0f;
+        juce::Random r2 (77);
+        std::vector<float> take;
+        const int melody[] = { 65, 68, 72, 70, 67, 65, 63, 65, 68, 67, 65, 72, 70, 68 }; // F minor
+        float ph = 0.0f;
+        for (int rep = 0; rep < 2; ++rep)
+            for (int m : melody)
+            {
+                const float noteDev = (r2.nextFloat() - 0.5f) * 16.0f; // +/-8 ct per note
+                const int len = (int) (0.45f * fs);
+                for (int i = 0; i < len; ++i)
+                {
+                    const float t = (float) i / fs;
+                    const float c = 46.0f + noteDev + 10.0f * std::sin (2.0f * juce::MathConstants<float>::pi * 5.5f * t);
+                    const float f0 = 440.0f * std::pow (2.0f, ((float) (m - 12) - 69.0f + c * 0.01f) / 12.0f);
+                    ph += 2.0f * juce::MathConstants<float>::pi * f0 / fs;
+                    if (ph > 1000.0f) ph -= 1000.0f * 0.0f + 2.0f * juce::MathConstants<float>::pi * std::floor (ph / (2.0f * juce::MathConstants<float>::pi));
+                    float v = 0.0f;
+                    for (int h = 1; h <= 5; ++h) v += 0.25f / (float) h * std::sin (ph * (float) h);
+                    const float env = std::min (1.0f, std::min (t, 0.45f - t) / 0.015f);
+                    take.push_back (v * env);
+                }
+            }
+        auto run = [&] (int refMode, float manual, float& refOut)
+        {
+            cb::dsp::PitchSlot ps;
+            ps.prepare (fs, 256);
+            std::vector<float> shifts;
+            std::vector<float> blk (256);
+            const int mask = cb::tuneScaleMask (5, 1);
+            for (size_t pos = 0; pos + 256 <= take.size(); pos += 256)
+            {
+                std::copy (take.begin() + (long) pos, take.begin() + (long) pos + 256, blk.begin());
+                float* chs[1] = { blk.data() };
+                ps.process (chs, 1, 256, true, mask, 1.0f, 0.0f, refMode, manual);
+                if ((float) pos / fs > 3.0f && ps.getDetectedMidiNote() > 0.0f) shifts.push_back (std::abs (ps.getShiftSemitones()));
+            }
+            refOut = ps.getReferenceCents();
+            std::sort (shifts.begin(), shifts.end());
+            return shifts.empty() ? 99.0f : shifts[shifts.size() / 2] * 100.0f;
+        };
+        float refA = 0, ref0 = 0, refM = 0;
+        const float autoShift = run (1, 0.0f, refA), a440Shift = run (0, 0.0f, ref0), manShift = run (2, 46.0f, refM);
+        std::cout << "Tune REF on a +46 ct take: AUTO ref " << refA << " ct, median |shift| " << autoShift
+                  << " ct;  MANUAL +46: " << manShift << " ct;  A440: " << a440Shift << " ct" << std::endl;
+        CHECK (std::abs (refA - 46.0f) < 6.0f, "Tune REF auto: reference estimate off");
+        CHECK (autoShift < 12.0f, "Tune REF auto: consistent singer is being shifted");
+        CHECK (manShift < 12.0f, "Tune REF manual: +46 ct take is being shifted");
+        CHECK (a440Shift > 30.0f, "Tune REF A440: sanity - should pull the take to A440");
+    }
+
+    // 5f) SPACE low-cut: the reverb return is high-passed by the control
+    {
+        const float fs = 48000.0f;
+        auto wetRms = [fs] (float hz, float lowCut)
+        {
+            cb::dsp::Space sp;
+            sp.prepare (fs);
+            const int n = 512;
+            std::vector<float> inL (n), outL (n), outR (n), key (n, 0.0f);
+            double e = 0.0; int cnt = 0;
+            for (int b = 0; b < 200; ++b)
+            {
+                for (int i = 0; i < n; ++i) inL[(size_t) i] = 0.3f * std::sin (2.0f * juce::MathConstants<float>::pi * hz * (float) (b * n + i) / fs);
+                std::fill (outL.begin(), outL.end(), 0.0f);
+                std::fill (outR.begin(), outR.end(), 0.0f);
+                const float* in[2] = { inL.data(), inL.data() };
+                float* out[2] = { outL.data(), outR.data() };
+                sp.process (in, 2, n, key.data(), out, 0.6f, 0, 2.0f, 10.0f, 0.3f, 0.0f, lowCut);
+                if (b > 60) for (int i = 0; i < n; ++i) { e += outL[(size_t) i] * outL[(size_t) i]; ++cnt; }
+            }
+            return std::sqrt (e / cnt);
+        };
+        const float a80 = (float) juce::Decibels::gainToDecibels (wetRms (80.0f, 20.0f) / wetRms (80.0f, 400.0f));
+        const float a2k = (float) juce::Decibels::gainToDecibels (wetRms (2000.0f, 20.0f) / wetRms (2000.0f, 400.0f));
+        const float a80b = (float) juce::Decibels::gainToDecibels (wetRms (80.0f, 20.0f) / wetRms (80.0f, 160.0f));
+        std::cout << "Space low-cut: 80 Hz return -" << a80 << " dB at 400 Hz cut (-" << a80b << " dB at 160 Hz), 2 kHz -" << a2k << " dB" << std::endl;
+        CHECK (a80 > 18.0f, "Space low-cut: 80 Hz not attenuated enough at 400 Hz setting");
+        CHECK (a80b > 4.0f, "Space low-cut: 160 Hz setting has no effect at 80 Hz");
+        CHECK (a2k < 1.5f, "Space low-cut: cuts the mids");
     }
 
     // 6) CPU

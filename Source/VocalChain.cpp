@@ -88,9 +88,12 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
     }
 
     // 2) TUNE (pitch correction; pure delay when off so latency is constant)
-    pitch.process (ch, nc, n, p.tuneOn, p.tuneMask, p.tuneSpeed, p.tuneHumanize);
+    pitch.process (ch, nc, n, p.tuneOn, p.tuneMask, p.tuneSpeed, p.tuneHumanize, p.tuneRefMode, p.tuneRefCents);
     meters.pitchIn = pitch.getDetectedMidiNote();
     meters.pitchOut = pitch.getCorrectedMidiNote();
+    meters.tuneRefCents = pitch.getReferenceCents();
+    meters.tuneAutoRefCents = pitch.getAutoReferenceCents();
+    meters.tuneAutoRefConf = pitch.getAutoReferenceConfidence();
 
     // 2b) Ride (vocal rider)
     rider.process (ch, nc, n, p.ride, p.rideTarget, p.rideSpeed);
@@ -135,7 +138,7 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
     }
 
     space.process (fxIn.getArrayOfReadPointers(), nc, n, key.data(), ch,
-                   p.space, p.spaceType, p.spaceDecay, p.spacePreDelay, p.spaceDamp, p.spaceDuck);
+                   p.space, p.spaceType, p.spaceDecay, p.spacePreDelay, p.spaceDamp, p.spaceDuck, p.spaceLowCut);
 
     // 11) Width (doubler + widener)
     width.process (ch, nc, n, p.width, p.widthMode, p.dblDelay, p.dblDetune, p.widthLowCut);

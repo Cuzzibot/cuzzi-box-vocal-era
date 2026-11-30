@@ -89,9 +89,47 @@ int main (int argc, char** argv)
     settle (40);
     ok &= write (*editor, "vocal-era-gui-tune.png", 1.0f);
 
+    // AUTO KEY result: chips from a real analysis of a synthetic F minor
+    // progression played 46 cents sharp, REF on AUTO (singer +46 ct)
+    {
+        std::vector<float> y;
+        const int chords[4][3] = { { 65, 68, 72 }, { 61, 65, 68 }, { 68, 72, 75 }, { 63, 67, 70 } };
+        for (int rep = 0; rep < 2; ++rep)
+            for (auto& ch : chords)
+                for (int i = 0; i < 48000; ++i)
+                {
+                    float v = 0.0f;
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        const float f0 = 440.0f * std::pow (2.0f, ((float) (ch[k] - (k == 0 ? 12 : 0)) - 69.0f + 0.46f) / 12.0f);
+                        for (int h = 1; h <= 5; ++h)
+                            v += 0.08f / (float) h * std::sin (2.0f * juce::MathConstants<float>::pi * f0 * (float) h * (float) i / 48000.0f);
+                    }
+                    y.push_back (v);
+                }
+        auto r = cb::dsp::KeyDetector::analyse (y.data(), (int) y.size(), 48000.0f, 46.0f);
+        if (auto* prm = proc.apvts.getParameter ("tuneRefMode")) prm->setValueNotifyingHost (prm->convertTo0to1 (1.0f));
+        if (auto* prm = proc.apvts.getParameter ("tuneOn")) prm->setValueNotifyingHost (1.0f);
+        proc.meters.tuneAutoRefCents.store (46.0f);
+        proc.meters.tuneAutoRefConf.store (0.6f);
+        proc.meters.tuneRefCents.store (46.0f);
+        proc.setKeyResult (r);
+        editor->getTuneScreen().refreshChips();
+        settle (20);
+        ok &= write (*editor, "vocal-era-gui-autokey-chips.png", 1.0f);
+        proc.cycleKeyCandidate(); // AUTO KEY pressed again -> next candidate
+        editor->getTuneScreen().refreshChips();
+        settle (5);
+        ok &= write (*editor, "vocal-era-gui-autokey-cycle.png", 1.0f);
+    }
+
     editor->startAutoKey();
     settle (60);
     ok &= write (*editor, "vocal-era-gui-autokey.png", 1.0f);
+
+    editor->showDialScreen (VocalEraEditor::secSpace, false);
+    settle (5);
+    ok &= write (*editor, "vocal-era-gui-space-detail.png", 1.0f);
 
     editor->showDialScreen (VocalEraEditor::kEq, false);
     editor->setAdvancedVisible (true);

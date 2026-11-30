@@ -8,6 +8,7 @@ using namespace cb;
 VocalEraProcessor::VocalEraProcessor()
     : AudioProcessor (BusesProperties()
                           .withInput ("Input", juce::AudioChannelSet::stereo(), true)
+                          .withInput ("Sidechain", juce::AudioChannelSet::stereo(), false)
                           .withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "CuzziVocalEra", createParameterLayout())
 {
@@ -37,12 +38,13 @@ VocalEraProcessor::VocalEraProcessor()
     raw.echoFeedback = get (pid::echoFeedback); raw.echoLowCut = get (pid::echoLowCut); raw.echoHighCut = get (pid::echoHighCut);
     raw.echoWow = get (pid::echoWow); raw.echoDuck = get (pid::echoDuck);
     raw.spaceType = get (pid::spaceType); raw.spaceDecay = get (pid::spaceDecay); raw.spacePreDelay = get (pid::spacePreDelay);
-    raw.spaceDamp = get (pid::spaceDamp); raw.spaceDuck = get (pid::spaceDuck);
+    raw.spaceDamp = get (pid::spaceDamp); raw.spaceDuck = get (pid::spaceDuck); raw.spaceLowCut = get (pid::spaceLowCut);
     raw.dblDelay = get (pid::dblDelay); raw.dblDetune = get (pid::dblDetune);
     raw.widthMode = get (pid::widthMode); raw.widthLowCut = get (pid::widthLowCut);
     raw.ride = get (pid::ride); raw.rideTarget = get (pid::rideTarget); raw.rideSpeed = get (pid::rideSpeed);
     raw.toneTilt = get (pid::toneTilt);
     raw.tuneOn = get (pid::tuneOn); raw.tuneSpeed = get (pid::tuneSpeed); raw.tuneHumanize = get (pid::tuneHumanize);
+    raw.tuneRefMode = get (pid::tuneRefMode); raw.tuneRefCents = get (pid::tuneRefCents);
 
     bypassParam = apvts.getParameter (pid::bypass);
 
@@ -69,7 +71,14 @@ bool VocalEraProcessor::isBusesLayoutSupported (const BusesLayout& layouts) cons
     const auto out = layouts.getMainOutputChannelSet();
     if (out != juce::AudioChannelSet::mono() && out != juce::AudioChannelSet::stereo())
         return false;
-    return in == out;
+    if (in != out) return false;
+    if (layouts.inputBuses.size() > 1)
+    {
+        const auto sc = layouts.getChannelSet (true, 1);
+        if (! sc.isDisabled() && sc != juce::AudioChannelSet::mono() && sc != juce::AudioChannelSet::stereo())
+            return false;
+    }
+    return true;
 }
 
 void VocalEraProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -80,6 +89,7 @@ void VocalEraProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     setLatencySamples (chain.getLatencySamples());
 
     uiSounds.prepare (sampleRate);
+    keyDetector.prepare (sampleRate);
     bypassDelay.setSize (2, chain.getLatencySamples() + 1, false, true, false);
     bypassDelay.clear();
     bypassWritePos = 0;
@@ -105,6 +115,8 @@ void VocalEraProcessor::updateParams() noexcept
     p.tuneMask = tuneMaskAtomic.load();
     p.tuneSpeed = getP (raw.tuneSpeed) * 0.01f;
     p.tuneHumanize = getP (raw.tuneHumanize) * 0.01f;
+    p.tuneRefMode = juce::roundToInt (getP (raw.tuneRefMode));
+    p.tuneRefCents = getP (raw.tuneRefCents);
     p.mic = juce::roundToInt (getP (raw.mic));
     p.micProx = getP (raw.micProx) * 0.01f;
     p.micColor = getP (raw.micColor) * 0.01f;
@@ -169,6 +181,7 @@ void VocalEraProcessor::updateParams() noexcept
     p.spacePreDelay = getP (raw.spacePreDelay);
     p.spaceDamp = getP (raw.spaceDamp) * 0.01f;
     p.spaceDuck = getP (raw.spaceDuck) * 0.01f;
+    p.spaceLowCut = getP (raw.spaceLowCut);
 
     p.width = getP (raw.width) * 0.01f;
     p.dblDelay = getP (raw.dblDelay);
@@ -189,6 +202,29 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         buffer.clear (c, 0, buffer.getNumSamples());
 
     updateParams();
+
+    // AUTO KEY feed (only while listening): sidechain if it carries signal, else the vocal
+    if (keyDetector.isListening())
+    {
+        bool fed = false;
+        if (getBusCount (true) > 1)
+            if (auto* scBus = getBus (true, 1); scBus != nullptr && scBus->isEnabled() && scBus->getNumberOfChannels() > 0)
+            {
+                auto sc = getBusBuffer (buffer, true, 1);
+                float mag = 0.0f;
+                for (int c = 0; c < sc.getNumChannels(); ++c) mag = juce::jmax (mag, sc.getMagnitude (c, 0, sc.getNumSamples()));
+                if (mag > 1.0e-4f)
+                {
+                    keyDetector.push (sc.getArrayOfReadPointers(), juce::jmin (2, sc.getNumChannels()), sc.getNumSamples(), 1);
+                    fed = true;
+                }
+            }
+        if (! fed)
+        {
+            auto in = getBusBuffer (buffer, true, 0);
+            keyDetector.push (in.getArrayOfReadPointers(), juce::jmin (2, in.getNumChannels()), in.getNumSamples(), 0);
+        }
+    }
 
     const int nc = juce::jlimit (1, 2, juce::jmin (buffer.getNumChannels(), numOut));
     const int total = buffer.getNumSamples();
@@ -219,6 +255,9 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     meters.rideDb.store (m.rideDb);
     meters.pitchIn.store (m.pitchIn);
     meters.pitchOut.store (m.pitchOut);
+    meters.tuneRefCents.store (m.tuneRefCents);
+    meters.tuneAutoRefCents.store (m.tuneAutoRefCents);
+    meters.tuneAutoRefConf.store (m.tuneAutoRefConf);
 }
 
 void VocalEraProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -306,3 +345,57 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
     return new VocalEraProcessor();
 }
 #endif
+
+//==============================================================================
+void VocalEraProcessor::startKeyListening()
+{
+    keyDetector.startListening();
+}
+
+const cb::dsp::KeyResult& VocalEraProcessor::finishKeyListening()
+{
+    keyDetector.stopListening();
+    // name keys on the same reference the tuner uses (auto/manual offset)
+    float pref = 0.0f;
+    const int refMode = juce::roundToInt (apvts.getRawParameterValue (pid::tuneRefMode)->load());
+    if (refMode == 1) pref = meters.tuneAutoRefCents.load();
+    else if (refMode == 2) pref = apvts.getRawParameterValue (pid::tuneRefCents)->load();
+    auto r = keyDetector.analyseCollected (pref);
+    if (r.ok) setKeyResult (r);
+    else { keyResult = r; ++keyVersion; }
+    return keyResult;
+}
+
+void VocalEraProcessor::setKeyResult (const cb::dsp::KeyResult& r)
+{
+    keyResult = r;
+    keyCandidateIndex = -1;
+    ++keyVersion;
+    if (r.ok && ! r.candidates.empty()) applyKeyCandidate (0);
+}
+
+void VocalEraProcessor::applyKeyCandidate (int index)
+{
+    if (index < 0 || index >= (int) keyResult.candidates.size()) return;
+    const auto& c = keyResult.candidates[(size_t) index];
+    auto set = [this] (const char* id, float value)
+    {
+        if (auto* prm = apvts.getParameter (id))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (prm->convertTo0to1 (value));
+            prm->endChangeGesture();
+        }
+    };
+    set (pid::tuneKey, (float) c.key);
+    set (pid::tuneScale, (float) c.scale);
+    setTuneNoteMask (tuneScaleMask (c.key, c.scale));
+    keyCandidateIndex = index;
+    ++keyVersion;
+}
+
+void VocalEraProcessor::cycleKeyCandidate()
+{
+    const int n = (int) keyResult.candidates.size();
+    if (n > 0) applyKeyCandidate ((keyCandidateIndex + 1) % n);
+}

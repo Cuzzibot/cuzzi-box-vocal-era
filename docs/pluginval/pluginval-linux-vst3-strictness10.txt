@@ -1,4 +1,4 @@
-Random seed: 0x18646ce
+Random seed: 0x25c2ed2
 Validation started
 Strictness level: 10
 -----------------------------------------------------------------
@@ -123,8 +123,8 @@ Completed tests in pluginval / Basic bus
 -----------------------------------------------------------------
 Starting tests in: pluginval / Listing available buses...
 Inputs:
-	Named layouts: Mono, Stereo
-	Discrete layouts: Discrete #1
+	Named layouts: Mono, Stereo, Mono, Stereo
+	Discrete layouts: Discrete #1, Discrete #1
 Outputs:
 	Named layouts: Mono, Stereo
 	Discrete layouts: Discrete #1

@@ -10,8 +10,8 @@ DAW is Fender Studio Pro. C++ / JUCE 9, CMake.
 "car radio v2" chrome GUI with screen modes (boot, clickable 8-band EQ,
 meters, section details, TUNE with live pitch trace), era presets, VST3
 (Linux verified), CI for macOS AU/VST3 and Windows VST3.
-**Next:** Auto Key detection (the AUTO KEY key is UI-only for now), tune
-voicing by ear. Offline listening-test renders live in `docs/audio-tests/`.
+Auto Key with ranked candidate chips, a tuning-reference (REF) control and a
+reverb low cut. **Next:** tune voicing by ear. Offline listening-test renders live in `docs/audio-tests/`.
 
 ### The panel
 * **6 big knobs:** MIC (steps through the 6 mic models), DRIVE, SMOOTH |
@@ -27,6 +27,20 @@ voicing by ear. Offline listening-test renders live in `docs/audio-tests/`.
   fine, wheel = Q on EQ2/EQ3, double-click = flat.
 * **Era keys** latch (the active era stays pressed down). TUNE / AUTO KEY are
   the two round chrome buttons beside them.
+* **AUTO KEY:** listens for ~8 s (from the **sidechain** if it carries signal,
+  e.g. route the beat to it; otherwise from the vocal input), then shows the
+  top 3-4 keys as chips on the TUNE screen with a confidence each. The
+  relative major/minor of the winner is always included (e.g. F MIN / Ab MAJ).
+  The best key is applied; click a chip to switch, press AUTO KEY again to
+  cycle to the next candidate, NEW re-listens. Key names follow the REF offset.
+  Confidences are relative (softmax over all 24 keys), not absolute certainty.
+* **REF (TUNE screen):** A440 (default), AUTO (estimates the singer's own
+  reference from held notes, e.g. a consistent +46 c, and snaps to the scale
+  relative to it so a detuned take stays in tune with itself) or MANUAL (drag
+  the cents box, -50..+50 c, double-click = 0). AUTO needs a few seconds of
+  sustained singing to settle.
+* **SPACE detail:** LOW CUT (20-500 Hz) high-passes the plate/spring return
+  (default 120 Hz, the previous fixed value; the spring keeps its own 180 Hz HP).
 * **UI sounds:** detent ticks, key clunks, warm-up hum (procedural, only while
   the transport is stopped; speaker key mutes them globally).
 * The skin is a separate layer (`Source/gui/RadioSkin.*`, `Render.*`,
@@ -38,7 +52,7 @@ voicing by ear. Offline listening-test renders live in `docs/audio-tests/`.
 
 ```
 Input trim
- -> TUNE       pitch correction (YIN detection, key/scale snap, Speed = how
+ -> TUNE       pitch correction (YIN detection, key/scale snap relative to REF, Speed = how
                              fast the note centre is pulled in, Humanize = spare
                              small drift; pitch-synchronous delay-line shifter)
  -> RIDE       vocal rider  (slow gain riding toward a target, +/- range,
@@ -55,7 +69,7 @@ Input trim
  -> ECHO       tape echo    (tempo sync, glide, wow/flutter, filtered +
                              saturated feedback, auto-duck from dry vocal)
  -> SPACE      reverb       (Plate: diffused 8-line FDN / Spring: dispersive
-                             allpass loop; auto-duck from dry vocal)
+                             allpass loop; auto-duck from dry vocal; low cut 20-500 Hz)
  -> WIDTH      Micro Shift (dual +/- cents voices) / Doubler / Wide (M/S)
  -> MIX (latency-aligned dry/wet) -> OUTPUT -> safety ceiling (soft knee
     above -1 dBFS, never over 0 dBFS) -> BYPASS (click-free crossfade)
@@ -99,7 +113,11 @@ Bright Condenser, Phone. See `Source/dsp/MicModel.h`.
   reported via `setLatencySamples`. The dry path for Mix/Bypass is delayed to match, and
   the host-bypass path (`processBlockBypassed`) is delayed too.
 * State: APVTS XML (+ current era) in `get/setStateInformation`.
-* Layouts: mono->mono and stereo->stereo.
+* Layouts: mono->mono and stereo->stereo, plus an optional (disabled by
+  default) mono/stereo sidechain input used only for Auto Key listening.
+* Auto Key: the audio thread only copies decimated samples into a preallocated
+  buffer; analysis (peak chroma, Krumhansl-Kessler profiles) runs on the
+  message thread.
 * Safety: any non-finite sample triggers a silent reset of the chain.
 * Eras are not exposed as host programs on purpose. A VST3 program parameter
   could be automated and overwrite the whole chain mid-song.
@@ -125,13 +143,17 @@ Linux VST3, pluginval strictness 10 + auval on each).
 * CuzziDspCheck: TUNE (20-cent-sharp A4 lands on 440 Hz at hard and medium
   speed, no discontinuities; tune-off path is a pure delay), Vox level-hold / limiter / expander, rider range, micro-shift
   pitch accuracy + mono compatibility, latency alignment, every era x mono/stereo, mic/sat/comp/
-  reverb sweeps, extreme + random parameter fuzz with odd block sizes, all
+  reverb sweeps, Auto Key (F minor progression -> F MIN / Ab MAJ in the top
+  chips, same at +46 c with the tuning estimated, C major progression), Tune
+  REF (a +46 c detuned melody stays in tune with itself under AUTO and
+  MANUAL 46 instead of being shifted ~46 c), Space low cut (80 Hz cut
+  >18 dB at 400 Hz, 2 kHz unchanged), extreme + random parameter fuzz with odd block sizes, all
   finite and bounded. About 3% of one core for stereo 48 kHz (Modern Trap).
 
 ## Stubbed / rough in phase 1
 * Pitch correction is a first version: held notes land within ~4-7 cents,
   but note transitions at hard snap and very breathy/low notes need listening.
-  Auto Key is not implemented yet. The KEY readout shows the TUNE key/scale setting.
+  Auto REF briefly guesses wrong for the first few seconds of a take.
 * Sound voicing (mic curves, era tables, macro curves, gain staging) is a
   first pass written from engineering targets, not yet tuned by ear on real
   vocals. Some eras run a few dB hotter than the input. Needs Ike's ears.
@@ -142,6 +164,6 @@ Linux VST3, pluginval strictness 10 + auval on each).
   fs/6, so its 2nd/3rd harmonics never fold back (no aliasing, no latency).
 * GUI: fixed size 1000x460 (no resize/zoom yet). Fonts are embedded (Barlow
   Semi Condensed, Yellowtail) so it looks the same on every OS. No preset
-  save/browse beyond the host's own. Auto Key is an animation stub.
+  save/browse beyond the host's own.
 * No installer, no code signing/notarisation (CI does ad-hoc signing only).
 * See LICENSE-NOTES.md before any commercial release.

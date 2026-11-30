@@ -79,6 +79,7 @@ namespace cb::pid
     inline constexpr const char* spacePreDelay = "spacePreDelay";
     inline constexpr const char* spaceDamp     = "spaceDamp";
     inline constexpr const char* spaceDuck     = "spaceDuck";
+    inline constexpr const char* spaceLowCut   = "spaceLowCut";   // low-cut on the reverb return (Hz)
     // Advanced: width / doubler
     inline constexpr const char* widthMode   = "widthMode";   // Micro Shift / Doubler / Wide
     inline constexpr const char* dblDelay    = "dblDelay";    // Width Delay (ms)
@@ -90,6 +91,8 @@ namespace cb::pid
     inline constexpr const char* tuneScale    = "tuneScale";
     inline constexpr const char* tuneSpeed    = "tuneSpeed";
     inline constexpr const char* tuneHumanize = "tuneHumanize";
+    inline constexpr const char* tuneRefMode  = "tuneRefMode";  // A440 / Auto / Manual
+    inline constexpr const char* tuneRefCents = "tuneRefCents"; // manual reference offset (cents)
 }
 
 namespace cb
@@ -99,6 +102,7 @@ namespace cb
     juce::StringArray widthModeNames();
     juce::StringArray tuneKeyNames();
     juce::StringArray tuneScaleNames();
+    juce::StringArray tuneRefModeNames();
     int tuneScaleMask (int keyIndex, int scaleIndex); // 12-bit pitch-class mask (bit 0 = C)
     float echoNoteBeats (int index); // length of the note in quarter-note beats
 

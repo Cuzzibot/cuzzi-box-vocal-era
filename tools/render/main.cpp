@@ -30,6 +30,7 @@ int main (int argc, char** argv)
     bool nofx = false, dry = false;
     juce::StringArray sets;
     juce::String pitchLog;
+    bool autoKey = false;
     for (int i = 3; i < argc; ++i)
     {
         const juce::String a (argv[i]);
@@ -45,6 +46,7 @@ int main (int argc, char** argv)
         else if (a == "--dry") dry = true;
         else if (a == "--set") sets.add (next());
         else if (a == "--pitchlog") pitchLog = next();
+        else if (a == "--autokey") autoKey = true;
     }
 
     juce::AudioFormatManager fm;
@@ -85,6 +87,22 @@ int main (int argc, char** argv)
             all.copyFrom (c, 0, tmp, juce::jmin (c, (int) reader->numChannels - 1), 0, (int) total);
     }
 
+    if (autoKey)
+    {
+        // AUTO KEY on the input (what the sidechain would hear), on the render region
+        std::vector<float> mono;
+        const int dec = juce::jmax (1, (int) std::lround (sr / 12000.0));
+        cb::dsp::KeyDetector kd;
+        kd.prepare (sr);
+        kd.startListening();
+        kd.push (all.getArrayOfReadPointers(), 2, (int) total, 1);
+        juce::ignoreUnused (mono, dec);
+        const auto r = kd.analyseCollected (0.0f);
+        std::cout << "AUTO KEY: tuning " << r.tuningCents << " ct;";
+        for (auto& c : r.candidates) std::cout << "  " << cb::dsp::KeyDetector::name (c, false) << " " << juce::roundToInt (c.confidence * 100) << "%";
+        std::cout << std::endl;
+    }
+
     if (! dry)
     {
         juce::MidiBuffer midi;
@@ -96,7 +114,8 @@ int main (int argc, char** argv)
             proc.processBlock (view, midi);
             if (pitchLog.isNotEmpty())
                 log << juce::String ((double) (pos + len) / sr - (double) preS / sr, 4) << " "
-                    << proc.meters.pitchIn.load() << " " << proc.meters.pitchOut.load() << "\n";
+                    << proc.meters.pitchIn.load() << " " << proc.meters.pitchOut.load() << " "
+                    << proc.meters.tuneRefCents.load() << " " << proc.meters.tuneAutoRefConf.load() << "\n";
         }
         if (pitchLog.isNotEmpty())
             juce::File::getCurrentWorkingDirectory().getChildFile (pitchLog).replaceWithText (log);

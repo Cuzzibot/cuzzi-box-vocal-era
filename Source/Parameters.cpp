@@ -23,6 +23,11 @@ juce::StringArray tuneScaleNames()
     return { "Major", "Minor", "Harmonic Minor", "Major Pent", "Minor Pent", "Dorian", "Phrygian", "Chromatic" };
 }
 
+juce::StringArray tuneRefModeNames()
+{
+    return { "A440", "AUTO", "MANUAL" };
+}
+
 int tuneScaleMask (int key, int scale)
 {
     static const int intervals[8][8] = {
@@ -174,7 +179,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         std::make_unique<APF> (id (pid::spaceDecay), "Space Decay", skewed (0.2f, 10.0f, 1.8f, 0.01f), 1.8f, withUnit ("s", 2)),
         std::make_unique<APF> (id (pid::spacePreDelay), "Space Pre-Delay", juce::NormalisableRange<float> (0.0f, 200.0f, 0.1f), 20.0f, withUnit ("ms", 0)),
         std::make_unique<APF> (id (pid::spaceDamp), "Space Damping", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 40.0f, pctAttr()),
-        std::make_unique<APF> (id (pid::spaceDuck), "Space Duck", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 30.0f, pctAttr()));
+        std::make_unique<APF> (id (pid::spaceDuck), "Space Duck", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 30.0f, pctAttr()),
+        std::make_unique<APF> (id (pid::spaceLowCut), "Space Low Cut", skewed (20.0f, 500.0f, 140.0f, 1.0f), 120.0f, hzAttr()));
 
     addGroup ("width", "Width",
         std::make_unique<APC> (id (pid::widthMode), "Width Mode", widthModeNames(), 0),
@@ -187,7 +193,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         std::make_unique<APC> (id (pid::tuneKey), "Tune Key", tuneKeyNames(), 0),
         std::make_unique<APC> (id (pid::tuneScale), "Tune Scale", tuneScaleNames(), 1),
         std::make_unique<APF> (id (pid::tuneSpeed), "Tune Speed", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pctAttr()),
-        std::make_unique<APF> (id (pid::tuneHumanize), "Tune Humanize", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 20.0f, pctAttr()));
+        std::make_unique<APF> (id (pid::tuneHumanize), "Tune Humanize", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 20.0f, pctAttr()),
+        std::make_unique<APC> (id (pid::tuneRefMode), "Tune Reference", tuneRefModeNames(), 0),
+        std::make_unique<APF> (id (pid::tuneRefCents), "Tune Ref Offset", juce::NormalisableRange<float> (-50.0f, 50.0f, 0.1f), 0.0f, withUnit ("ct")));
 
     return layout;
 }

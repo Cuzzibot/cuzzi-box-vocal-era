@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "VocalChain.h"
 #include "dsp/UiSounds.h"
+#include "dsp/KeyDetector.h"
 
 class VocalEraProcessor : public juce::AudioProcessor
 {
@@ -59,11 +60,27 @@ public:
     int getTuneNoteMask() const;
     void setTuneNoteMask (int mask);
 
+    // AUTO KEY (message thread). Listens to the sidechain bus (the beat); with no
+    // sidechain signal it falls back to the vocal input.
+    void startKeyListening();
+    bool isKeyListening() const noexcept { return keyDetector.isListening(); }
+    float keySecondsCollected() const noexcept { return keyDetector.secondsCollected(); }
+    float keySecondsWithSignal() const noexcept { return keyDetector.secondsWithSignal(); }
+    int keySourceUsed() const noexcept { return keyDetector.sourceUsed(); } // 0 vocal, 1 sidechain
+    const cb::dsp::KeyResult& finishKeyListening();     // analyses, stores, applies the best candidate
+    const cb::dsp::KeyResult& getKeyResult() const noexcept { return keyResult; }
+    void setKeyResult (const cb::dsp::KeyResult& r);    // tests / previews
+    int getKeyCandidateIndex() const noexcept { return keyCandidateIndex; }
+    void applyKeyCandidate (int index);                 // sets tuner key + scale (+ note mask)
+    void cycleKeyCandidate();                           // AUTO KEY pressed again
+    int keyResultVersion() const noexcept { return keyVersion; }
+
     // GUI meters / readouts (written by audio thread, read by GUI)
     struct Meters
     {
         std::atomic<float> inPeak { 0.0f }, outPeak { 0.0f }, compGrDb { 0.0f },
-                           deessGrDb { 0.0f }, resCutDb { 0.0f }, rideDb { 0.0f }, pitchIn { -1.0f }, pitchOut { -1.0f }, bpm { 120.0f }, echoMs { 375.0f };
+                           deessGrDb { 0.0f }, resCutDb { 0.0f }, rideDb { 0.0f }, pitchIn { -1.0f }, pitchOut { -1.0f }, bpm { 120.0f }, echoMs { 375.0f },
+                           tuneRefCents { 0.0f }, tuneAutoRefCents { 0.0f }, tuneAutoRefConf { 0.0f };
         std::atomic<bool> hostHasTempo { false }, hostPlaying { false };
     } meters;
 
@@ -72,6 +89,9 @@ private:
     float getP (std::atomic<float>* p) const noexcept { return p->load (std::memory_order_relaxed); }
 
     cb::VocalChain chain;
+    cb::dsp::KeyDetector keyDetector;
+    cb::dsp::KeyResult keyResult;
+    int keyCandidateIndex = -1, keyVersion = 0;
     cb::dsp::UiSounds uiSounds;
     std::atomic<bool> uiSoundsEnabled { true };
     std::atomic<int> tuneMaskAtomic { 0xFFF };
@@ -93,10 +113,10 @@ private:
             *hpf, *warmFreq, *presFreq, *airFreq,
             *eq1Freq, *eq1Gain, *eq2Freq, *eq2Gain, *eq2Q, *eq3Freq, *eq3Gain, *eq3Q, *eq4Freq, *eq4Gain,
             *echoSync, *echoNote, *echoTime, *echoFeedback, *echoLowCut, *echoHighCut, *echoWow, *echoDuck,
-            *spaceType, *spaceDecay, *spacePreDelay, *spaceDamp, *spaceDuck,
+            *spaceType, *spaceDecay, *spacePreDelay, *spaceDamp, *spaceDuck, *spaceLowCut,
             *dblDelay, *dblDetune, *widthMode, *widthLowCut,
             *ride, *rideTarget, *rideSpeed, *toneTilt,
-            *tuneOn, *tuneSpeed, *tuneHumanize;
+            *tuneOn, *tuneSpeed, *tuneHumanize, *tuneRefMode, *tuneRefCents;
     } raw {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalEraProcessor)

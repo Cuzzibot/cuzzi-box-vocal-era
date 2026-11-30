@@ -19,6 +19,9 @@ namespace cb::dsp
 //    It smooths the sung note *centre*; shift = target - centre, so slow speeds
 //    keep vibrato and slides on top of a corrected centre, hard snap flattens them.
 //  * Humanize: softens correction of small deviations (keeps natural drift).
+//  * Reference: A440, manual offset, or AUTO - the singer's own reference is
+//    estimated from held notes (circular mean of the cents offset) and the scale
+//    grid is shifted to it, so a consistent singer is not dragged to A440.
 //  * Shifter: dual-tap crossfaded delay line whose grain length tracks a
 //    multiple of the detected period (pitch-synchronous -> no comb phasing on
 //    sustained notes). Falls back to a clean pure delay when no shift is needed.
@@ -43,6 +46,7 @@ public:
         tauMax = (int) (fsd / 70.0f);
         tauMin = std::max (2, (int) (fsd / 1100.0f));
         hop = std::max (1, (int) (0.0033f * fsd));
+        refDecay = std::exp (-((float) hop / fsd) / 4.0f); // ~4 s of held singing
         detSize = 1;
         while (detSize < N + tauMax + 4) detSize <<= 1;
         det.assign ((size_t) detSize, 0.0f);
@@ -60,15 +64,23 @@ public:
         wp = 0; detW = 0; decCount = 0; hopCount = 0;
         phase = 0.0f; W = wMax; wTarget = wMax;
         shift = 0.0f; shiftTarget = 0.0f; mix = 0.0f;
-        curTarget = -1; unvoicedHops = 0; centre = 0.0f; detectedMidi = -1.0f; outMidi = -1.0f; voiced = false; periodic = false;
+        curTarget = -1; unvoicedHops = 0; autoRef = 0.0f; autoConf = 0.0f; refC = refS = refW = 0.0f; lastMidi = 0.0f; centre = 0.0f; detectedMidi = -1.0f; outMidi = -1.0f; voiced = false; periodic = false;
     }
 
     int getLatencySamples() const noexcept { return L; }
+    float getReferenceCents() const noexcept { return refSemis * 100.0f; }       // grid in use
+    float getAutoReferenceCents() const noexcept { return autoRef * 100.0f; }    // singer's estimate
+    float getAutoReferenceConfidence() const noexcept { return autoConf; }       // 0..1
+    float getShiftSemitones() const noexcept { return shift; }
     float getDetectedMidiNote() const noexcept { return voiced ? detectedMidi : -1.0f; }
     float getCorrectedMidiNote() const noexcept { return voiced ? detectedMidi + shift : -1.0f; }
 
-    void process (float* const* ch, int numCh, int n, bool on, int noteMask, float speed01, float human01) noexcept
+    // refMode: 0 = A440 grid, 1 = auto (the singer's own reference, estimated
+    // from their held notes), 2 = manual offset refCents
+    void process (float* const* ch, int numCh, int n, bool on, int noteMask, float speed01, float human01,
+                  int refMode = 0, float refCentsManual = 0.0f) noexcept
     {
+        refSemis = refMode == 1 ? autoRef : refMode == 2 ? std::clamp (refCentsManual, -50.0f, 50.0f) * 0.01f : 0.0f;
         noteMask &= 0xFFF;
         if (noteMask == 0) noteMask = 0xFFF;
         // Speed sets how fast the *note centre* is pulled to the target. The shift
@@ -203,6 +215,7 @@ private:
         }
         const float hz = fsd / tauEst;
         const float midi = 69.0f + 12.0f * std::log2 (hz / 440.0f);
+        updateAutoReference (midi);
         if (! voiced || unvoicedHops * hop > (int) (0.05f * fsd) || std::abs (midi - centre) > 5.0f)
             centre = midi; // new phrase or octave jump: start the centre on the note
         else
@@ -211,17 +224,18 @@ private:
         voiced = true;
         detectedMidi = midi;
 
-        // nearest enabled note, with hysteresis
+        // nearest enabled note on the (reference-shifted) grid, with hysteresis
         auto allowed = [&] (int m) { return ((noteMask >> (((m % 12) + 12) % 12)) & 1) != 0; };
-        if (curTarget < 0 || ! allowed (curTarget) || std::abs (centre - (float) curTarget) > 0.62f)
+        const float rel = centre - refSemis; // pitch on the singer's grid
+        if (curTarget < 0 || ! allowed (curTarget) || std::abs (rel - (float) curTarget) > 0.62f)
         {
-            int best = (int) std::lround (centre);
+            int best = (int) std::lround (rel);
             float bestD = 99.0f;
-            for (int m = (int) std::lround (centre) - 6; m <= (int) std::lround (centre) + 6; ++m)
-                if (allowed (m) && std::abs ((float) m - centre) < bestD) { bestD = std::abs ((float) m - centre); best = m; }
+            for (int m = (int) std::lround (rel) - 6; m <= (int) std::lround (rel) + 6; ++m)
+                if (allowed (m) && std::abs ((float) m - rel) < bestD) { bestD = std::abs ((float) m - rel); best = m; }
             curTarget = best;
         }
-        float dev = (float) curTarget - centre;
+        float dev = (float) curTarget - rel;
         dev *= 1.0f - human01 * 0.85f * std::exp (-(dev * dev) / (0.15f * 0.15f)); // spare drift within ~15 ct
         shiftTarget = std::clamp (dev, -6.0f, 6.0f);
 
@@ -229,6 +243,36 @@ private:
         const float P = fs / hz;
         const float k = std::floor (wMax / (2.0f * P));
         wTarget = k >= 1.0f ? 2.0f * k * P : wMax;
+    }
+
+    // Singer's reference estimate: circular mean of the fractional semitone of
+    // steady (held) frames, ~4 s memory of singing. A singer who is consistently
+    // N cents off A440 gives a tight cluster at N; a sloppy one gives a weak
+    // resultant (low confidence) and the estimate barely moves.
+    void updateAutoReference (float midi) noexcept
+    {
+        const bool steady = voiced && std::abs (midi - lastMidi) < 0.03f; // < 3 ct per hop
+        lastMidi = midi;
+        if (! steady) return;
+        const float frac = midi - std::round (midi);
+        const float a = 2.0f * kPi * frac;
+        const float k = refDecay;
+        refC = k * refC + (1.0f - k) * std::cos (a);
+        refS = k * refS + (1.0f - k) * std::sin (a);
+        refW = k * refW + (1.0f - k);
+        const float R = std::sqrt (refC * refC + refS * refS) / std::max (1.0e-6f, refW);
+        autoConf = refW > 0.1f ? R : R * refW * 10.0f; // ramp in over the first ~half second of held notes
+        if (autoConf < 0.18f) return; // real voices (slides, vibrato) give R ~0.2-0.4; random pitch ~0.05
+        float est = std::atan2 (refS, refC) / (2.0f * kPi); // -0.5..0.5 semitones
+        // Same naming as A440 / AUTO KEY: the offset lives in -50..+50 ct (so a
+        // singer 46 ct sharp is "G +46", not "G# -54", and key chips match the
+        // keyboard). Small hysteresis (+/-58 ct) so a singer right at the
+        // quarter-tone boundary doesn't flip the note names back and forth.
+        while (est - autoRef > 0.5f) est -= 1.0f;
+        while (est - autoRef < -0.5f) est += 1.0f;
+        autoRef += (est - autoRef) * 0.05f;
+        if (autoRef > 0.58f) autoRef -= 1.0f;
+        if (autoRef < -0.58f) autoRef += 1.0f;
     }
 
     struct Lp { BiquadCoeffs c; float s1 = 0, s2 = 0;
@@ -243,6 +287,7 @@ private:
     Lp lp1, lp2;
     float phase = 0.0f, shift = 0.0f, shiftTarget = 0.0f, mix = 0.0f;
     int curTarget = -1, unvoicedHops = 0;
+    float refSemis = 0.0f, autoRef = 0.0f, autoConf = 0.0f, refC = 0.0f, refS = 0.0f, refW = 0.0f, lastMidi = 0.0f, refDecay = 0.999f;
     float centre = 0.0f;
     float detectedMidi = -1.0f, outMidi = -1.0f;
     bool voiced = false, periodic = false;
