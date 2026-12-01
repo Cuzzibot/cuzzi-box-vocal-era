@@ -106,6 +106,7 @@ void VocalEraProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     const int numCh = juce::jlimit (1, 2, getTotalNumOutputChannels());
     const int maxBlock = juce::jmax (32, samplesPerBlock);
+    preparedRate = sampleRate; preparedBlock = samplesPerBlock;
     chain.setTrackMode (getP (raw.trackMode) > 0.5f);
     chain.prepare (sampleRate, maxBlock, numCh);
     modeFade = 0;
@@ -911,10 +912,10 @@ juce::String VocalEraProcessor::diagnosticsReport() const
     line ("Host", juce::PluginHostType().getHostDescription());
     line ("OS", juce::SystemStats::getOperatingSystemName() + (juce::SystemStats::isOperatingSystem64Bit() ? " (64-bit)" : ""));
     line ("CPU", juce::SystemStats::getCpuModel() + ", " + juce::String (juce::SystemStats::getNumCpus()) + " cores");
-    line ("Sample rate", juce::String (getSampleRate(), 0) + " Hz");
-    line ("Block size", juce::String (getBlockSize()));
+    line ("Sample rate", juce::String (preparedRate, 0) + " Hz");
+    line ("Block size", juce::String (preparedBlock) + " (max per call)");
     line ("Channels", juce::String (getTotalNumInputChannels()) + " in / " + juce::String (getTotalNumOutputChannels()) + " out");
-    const double sr = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
+    const double sr = preparedRate > 0.0 ? preparedRate : 48000.0;
     line ("Latency", juce::String (getLatencySamples()) + " samples (" + juce::String (1000.0 * getLatencySamples() / sr, 2) + " ms)"
                      + "  MIX " + juce::String (chain.getLatencySamples (false)) + " / TRACK " + juce::String (chain.getLatencySamples (true)));
     line ("Mode", juce::String (chain.isTrackMode() ? "TRACK" : "MIX") + (getP (raw.lowCpu) > 0.5f ? ", LOW CPU" : "")

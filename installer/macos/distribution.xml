@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cuzzi Box Vocal Era - productbuild distribution (scaffolding: not run) -->
+<installer-gui-script minSpecVersion="2">
+    <title>Cuzzi Box Vocal Era</title>
+    <organization>com.cuzzibox</organization>
+    <options customize="allow" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <domains enable_localSystem="true"/>
+    <license file="EULA-PLACEHOLDER.txt"/>
+    <choices-outline>
+        <line choice="au"/>
+        <line choice="vst3"/>
+        <line choice="app"/>
+    </choices-outline>
+    <choice id="au" title="Audio Unit" description="Logic, GarageBand and other AU hosts">
+        <pkg-ref id="com.cuzzibox.vocalera.au"/>
+    </choice>
+    <choice id="vst3" title="VST3" description="Fender Studio Pro, Ableton Live, Cubase, Reaper ...">
+        <pkg-ref id="com.cuzzibox.vocalera.vst3"/>
+    </choice>
+    <choice id="app" title="Standalone app" description="Use without a DAW" start_selected="false">
+        <pkg-ref id="com.cuzzibox.vocalera.app"/>
+    </choice>
+    <pkg-ref id="com.cuzzibox.vocalera.au">au.pkg</pkg-ref>
+    <pkg-ref id="com.cuzzibox.vocalera.vst3">vst3.pkg</pkg-ref>
+    <pkg-ref id="com.cuzzibox.vocalera.app">app.pkg</pkg-ref>
+</installer-gui-script>

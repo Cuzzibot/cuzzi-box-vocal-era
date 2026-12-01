@@ -121,6 +121,8 @@ private:
     juce::TextButton abA { "A" }, abB { "B" }, abCopy { "COPY" }, undoKey { "UNDO" }, redoKey { "REDO" };
     cb::ui::ClipLamp inClip, outClip;
     void refreshWorkflowKeys();
+    void exportDiagnostics();
+    std::unique_ptr<juce::FileChooser> reportChooser;
     cb::ui::BootScreen boot;
     cb::ui::ScreenToast toastView;
     std::vector<std::unique_ptr<cb::ui::SectionDetail>> details;

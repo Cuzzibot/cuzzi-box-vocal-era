@@ -121,7 +121,7 @@ jobs:
           elif [ "${{ runner.os }}" = "Windows" ]; then
             cp "$ART/Standalone/${{ env.PLUGIN_NAME }}.exe" package/ || true
           fi
-          cp docs/TESTING.md package/
+          cp docs/TESTING.md docs/CuzziBox-VocalEra-Manual.pdf docs/RELEASE-NOTES.md package/
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

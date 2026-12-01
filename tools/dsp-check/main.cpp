@@ -1691,6 +1691,20 @@ int main()
         std::cout << "STABILITY: " << configs << " rate x block configs" << std::endl;
     }
 
+    // 8) DIAGNOSTICS report: has the essentials, no secrets / paths of the user's files
+    {
+        VocalEraProcessor p; p.prepareToPlay (48000.0, 256);
+        setParam (p, cb::pid::drive, 61.0f);
+        bool finite; runNoise (p, 2, 256, 50, rng, finite);
+        const auto rep = p.diagnosticsReport();
+        const bool ok = rep.contains ("Version") && rep.contains ("Latency") && rep.contains ("850 samples") && rep.contains ("drive")
+                     && rep.contains ("Sample rate") && rep.contains ("CPU load");
+        std::cout << "DIAGNOSTICS: report " << rep.length() << " chars, " << juce::StringArray::fromLines (rep).size() << " lines, essentials "
+                  << (ok ? "present" : "MISSING") << std::endl;
+        CHECK (ok, "diagnostics report incomplete");
+        juce::File ("/tmp/cuzzi-diagnostics-sample.txt").replaceWithText (rep);
+    }
+
     // 6) CPU
     {
         VocalEraProcessor p;

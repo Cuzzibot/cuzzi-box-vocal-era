@@ -8,7 +8,7 @@ Status: [x] shipped, [~] partly, [ ] open. Order = value / cost, cheap
 high-impact first.
 
 ## Milestone 1 (shipped)
-- [x] TRACK low-latency mode: latching key, 774 -> 236 samples @ 48 kHz
+- [x] TRACK low-latency mode: latching key, 774 -> 236 samples @ 48 kHz (now 850 -> 238, 4.96 ms)
       (16.1 -> 4.9 ms), reported to the host, faded switch
 - [x] Auto-duck on echo + reverb returns: DUCK per return (default 35%),
       RELEASE, VERB/ECHO GR meters on the SPACE screen
@@ -68,7 +68,7 @@ high-impact first.
 - [x] FINAL true-peak limiter (4x interpolated peak, 1.5 ms lookahead in MIX,
       zero-latency in TRACK), CEILING default -1 dBTP: +6 dB inter-sample-over
       test +2.8 dBTP -> -1.0 dBTP; bit-identical below the ceiling. MIX latency
-      now 850 smp (17.7 ms); TRACK unchanged 236 smp (4.9 ms)
+      now 850 smp (17.7 ms); TRACK 238 smp (4.96 ms) after the 8x DRIVE change
 - [ ] Clean low-cut + air shelf (exist; voicing pass)
 - [x] Harmony stack (+3rd/+5th/octave, formant-safe): Advanced > HARMONY (LEVEL, VOICES: +3rd, +5th, +3rd & +5th, Oct Up, Oct Down).
   Own streaming TD-PSOLA fed from the pre-TUNE vocal, using TUNE's period; voices follow the key (diatonic 3rd/5th from the
@@ -97,12 +97,19 @@ high-impact first.
       itself entirely when off (a CPU win for every preset).
 
 ## Milestone 5: stability + release prep
-- [ ] Tests at 44.1/48/96 kHz and varied buffer sizes, state/automation/
-      bypass, silence + denormals, CPU measurement
+- [x] Tests at 44.1/48/96 kHz x block sizes 32, 64, 128, 256, 441, 512, 1024, 2048 (+ random sizes up to
+      the prepared one) with automation fuzz: dry alignment exact, finite, bounded; silence after signal:
+      tails reach -200 dBFS within 20 s, no denormal slow-down (silence 3.8 / 4.2 / 9.2 % vs signal
+      5.0 / 5.2 / 10.8 % of one core at 44.1 / 48 / 96 kHz, with harmony); host bypass aligned at every rate;
+      state round trip of all 101 parameters + tune notes / custom scale.
 - [ ] pluginval 10 on every platform in CI (workflow ready, manual trigger)
-- [ ] Diagnostics / bug-report export
-- [ ] User manual (markdown + PDF), release notes
-- [ ] Installer scaffolding: Inno Setup (Windows), pkgbuild (macOS); not run
-- [ ] License-key / trial design doc (design only)
+- [x] Diagnostics / bug-report export: ADV > BUG REPORT (text file + clipboard; version, host, OS, rate,
+      block, latency, CPU, changed settings; no audio, nothing personal).
+- [x] User manual (`docs/MANUAL.md` + `docs/CuzziBox-VocalEra-Manual.pdf`, 6 pages,
+      `scripts/make-manual-pdf.sh`), release notes (`docs/RELEASE-NOTES.md`), README latency fixed
+      (TRACK 238 smp / 4.96 ms).
+- [x] Installer scaffolding: `installer/windows/CuzziBoxVocalEra.iss` (Inno Setup 6),
+      `installer/macos/build-pkg.sh` + `distribution.xml` (pkgbuild/productbuild); not run, not signed.
+- [x] License-key / trial design doc (`docs/LICENSING-DESIGN.md`, design only)
 - [ ] JUCE commercial licence: required before any paid release; needs
       Ike's explicit go-ahead (see LICENSE-NOTES.md). Nothing bought.

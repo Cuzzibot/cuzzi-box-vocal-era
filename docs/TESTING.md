@@ -68,5 +68,5 @@ See the "Stubbed / rough" section of README.md.
 
 ## Recording through the plug-in (TRACK key)
 Latch **TRACK** (bottom right) while recording so the monitoring delay is
-small: 4.9 ms instead of 16.1 ms at 48 kHz. TUNE still works on notes above
+small: 4.96 ms (238 samples) instead of 17.7 ms at 48 kHz. TUNE still works on notes above
 ~105 Hz; DRIVE is slightly less clean at high drive. Release TRACK for mixing.

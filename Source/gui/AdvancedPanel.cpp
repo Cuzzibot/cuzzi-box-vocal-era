@@ -42,6 +42,10 @@ AdvancedPanel::AdvancedPanel (juce::AudioProcessorValueTreeState& s) : apvts (s)
 
     closeButton.onClick = [this] { if (onClose) onClose(); };
     addAndMakeVisible (closeButton);
+    reportButton.setTooltip ("BUG REPORT: saves a plain-text diagnostics file (version, host, sample rate, latency, CPU, "
+                             "changed settings; no audio, nothing personal) and copies it to the clipboard");
+    reportButton.onClick = [this] { if (onReport) onReport(); };
+    addAndMakeVisible (reportButton);
 }
 
 AdvancedPanel::~AdvancedPanel() = default;
@@ -95,6 +99,7 @@ void AdvancedPanel::resized()
 {
     auto area = getLocalBounds().reduced (14, 10);
     closeButton.setBounds (area.getRight() - 60, area.getY(), 60, 18);
+    reportButton.setBounds (area.getRight() - 60 - 6 - 84, area.getY(), 84, 18);
     area.removeFromTop (22); // title bar
     const int rowH = area.getHeight() / 3;
     for (auto& row : rows)

@@ -13,7 +13,11 @@ meters, section details, TUNE with live pitch trace), era presets, VST3
 Auto Key with ranked candidate chips, a tuning-reference (REF) control, a
 reverb low cut, a low-latency TRACK mode for recording through the plug-in,
 and auto-ducking with a RELEASE control and GR meters on the echo/reverb
-returns. **Next:** see the roadmap in `docs/ROADMAP.md`. Offline listening-test renders live in `docs/audio-tests/`.
+returns. Since then: Smart Tune / FIX MY TUNE, TAME v2 de-esser, MIDI tune + custom scale, true-peak limiter,
+reverb + tape echo upgrades with THROW / TAP, HARMONY, a preset browser with user presets, A/B, undo/redo,
+resizable window, clip lamps, per-section bypass, MONO check, CPU meter + LOW CPU, BUG REPORT export.
+**User manual:** [`docs/MANUAL.md`](docs/MANUAL.md) (PDF: `docs/CuzziBox-VocalEra-Manual.pdf`).
+**Release notes:** `docs/RELEASE-NOTES.md`. **Roadmap:** `docs/ROADMAP.md`. Offline listening-test renders live in `docs/audio-tests/`.
 
 ### Beginner-first: EASY screen (default)
 * Opens on **EASY**: starter presets (`<` `>`: Roots Dub, Roots Dub Throws,
@@ -69,9 +73,10 @@ returns. **Next:** see the roadmap in `docs/ROADMAP.md`. Offline listening-test 
   sustained singing to settle.
 * **TRACK key** (bottom right, latching): low-latency mode for recording
   through the plug-in. Reported latency drops from 850 samples (17.7 ms, incl. the 1.6 ms true-peak limiter lookahead) to
-  236 samples (4.9 ms) at 48 kHz. TUNE switches to a short-window single-tap
-  variant (notes below ~105 Hz pass uncorrected in TRACK), DRIVE uses 2x
-  instead of 8x oversampling. Echo/reverb and all dynamics are unchanged
+  238 samples (4.96 ms) at 48 kHz. TUNE switches to a short-window single-tap
+  variant (notes below ~105 Hz pass uncorrected in TRACK), DRIVE keeps its 8x
+  IIR oversampling (only 2 extra samples), the limiter runs without lookahead
+  and HARMONY is muted. Echo/reverb and all dynamics are unchanged
   (none of them use lookahead). Switching is faded (~5 ms) and the new
   latency is reported to the host. Release the key for full MIX quality.
 * **Auto-duck:** the echo and reverb returns dip while you sing and bloom back
@@ -150,8 +155,9 @@ Bright Condenser, Phone. See `Source/dsp/MicModel.h`.
   recomputed every 32 samples from smoothed (log-frequency) values.
 * Latency: 16 ms TUNE look-behind (768 samples @ 48 kHz) + oversampler and
   width + limiter latency = 850 samples @ 48 kHz (17.7 ms), constant whether TUNE is on or off,
-  reported via `setLatencySamples`. TRACK mode: 4.83 ms TUNE + 2x DRIVE
-  oversampler = 236 samples @ 48 kHz (4.9 ms). The dry path for Mix/Bypass is delayed to match, and
+  reported via `setLatencySamples`. TRACK mode: 4.83 ms TUNE + 8x IIR DRIVE
+  oversampler, zero-lookahead limiter = 238 samples @ 48 kHz (4.96 ms); 219 @ 44.1 kHz, 470 @ 96 kHz.
+  MIX: 782 @ 44.1 kHz, 850 @ 48 kHz, 1690 @ 96 kHz (all ~17.7 ms). The dry path for Mix/Bypass is delayed to match, and
   the host-bypass path (`processBlockBypassed`) is delayed too.
 * State: APVTS XML (+ current era) in `get/setStateInformation`.
 * Layouts: mono->mono and stereo->stereo, plus an optional (disabled by
@@ -209,8 +215,8 @@ Linux VST3, pluginval strictness 10 + auval on each).
   automation of echo filters can zipper slightly.
 * Mic harmonic shaper runs at base rate but only on a copy band-limited below
   fs/6, so its 2nd/3rd harmonics never fold back (no aliasing, no latency).
-* GUI: fixed size 1000x460 (no resize/zoom yet). Fonts are embedded (Barlow
-  Semi Condensed, Yellowtail) so it looks the same on every OS. No preset
-  save/browse beyond the host's own.
-* No installer, no code signing/notarisation (CI does ad-hoc signing only).
+* GUI: resizable 70-200 % (fixed aspect). Fonts are embedded (Barlow
+  Semi Condensed, Yellowtail) so it looks the same on every OS.
+* Installers are scaffolding only (`installer/`, not run); no code
+  signing/notarisation (CI does ad-hoc signing only).
 * See LICENSE-NOTES.md before any commercial release.

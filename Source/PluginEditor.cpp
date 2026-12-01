@@ -640,6 +640,7 @@ void VocalEraEditor::resized()
     trackKey.setBounds (L::trackKey().toNearestInt());
     advanced.setBounds (juce::Rectangle<int> (kWidth, kHeight).reduced (14));
     advanced.onClose = [this] { proc.triggerUiSound (UiSound::Tick); setAdvancedVisible (false); };
+    advanced.onReport = [this] { exportDiagnostics(); };
     for (auto* c : getChildren())
         if (c != &tooltips) c->setTransform (juce::AffineTransform::scale (s));
 }
@@ -660,4 +661,23 @@ void VocalEraEditor::paint (juce::Graphics& g)
         renderBackground();
     }
     g.drawImage (background, getLocalBounds().toFloat());
+}
+
+// BUG REPORT: diagnostics text to the clipboard and (if the user picks a place) a file
+void VocalEraEditor::exportDiagnostics()
+{
+    const auto text = proc.diagnosticsReport();
+    juce::SystemClipboard::copyTextToClipboard (text);
+    toast ("REPORT COPIED - CHOOSE WHERE TO SAVE");
+    const auto name = "CuzziBox-VocalEra-report-" + juce::Time::getCurrentTime().formatted ("%Y%m%d-%H%M") + ".txt";
+    reportChooser = std::make_unique<juce::FileChooser> ("Save bug report",
+        juce::File::getSpecialLocation (juce::File::userDesktopDirectory).getChildFile (name), "*.txt");
+    reportChooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                    | juce::FileBrowserComponent::warnAboutOverwriting,
+        [safe = juce::Component::SafePointer<VocalEraEditor> (this), text] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (safe == nullptr || f == juce::File()) return;
+            safe->toast (f.replaceWithText (text) ? "REPORT SAVED" : "COULD NOT SAVE REPORT");
+        });
 }

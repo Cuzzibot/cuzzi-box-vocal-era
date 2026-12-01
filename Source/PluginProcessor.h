@@ -192,6 +192,7 @@ private:
     std::atomic<int> currentPreset { -1 };
     std::atomic<bool> guideOn { false };
     std::atomic<bool> monoCheck { false };
+    double preparedRate = 0.0; int preparedBlock = 0;
     std::unique_ptr<cb::PresetManager> presets;
     double sLL = 0.0, sRR = 0.0, sLR = 0.0, sM = 0.0; // correlation accumulators (audio thread)
     int corrCount = 0;

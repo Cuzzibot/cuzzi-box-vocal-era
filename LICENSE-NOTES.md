@@ -15,6 +15,10 @@ JUCE 8 and later are dual-licensed:
 | **AGPLv3** (what we are effectively using today) | Fine for private development. If we *distribute* the plug-in (sell it, give it away), the **entire plug-in source code must be released under AGPLv3** to everyone who receives it. Not compatible with a normal closed-source commercial plug-in. |
 | **Commercial JUCE licence** (JUCE 9 EULA) | Lets us ship closed-source. JUCE offers tiers (historically a free "Starter" tier for small revenue, then paid Indie / Pro tiers based on annual revenue). Check the current tiers and revenue caps at <https://juce.com/get-juce/> before release. |
 
+**Status:** no JUCE licence has been bought. Buying one needs Ike's explicit
+go-ahead (it is a purchase); until then the project stays private and
+nothing is distributed.
+
 **Action before selling:** get the right commercial JUCE licence for Cuzzi
 Box's revenue level (or decide deliberately to release the code under
 AGPLv3). Re-read the JUCE 9 EULA at <https://juce.com/legal/juce-9-licence/>
