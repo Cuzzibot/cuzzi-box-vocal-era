@@ -30,6 +30,9 @@ void VocalChain::prepare (double sampleRate, int maxBlockSize, int numChannels)
     fxIn.setSize (2, maxBlock, false, true, false);
     echoBuf.setSize (2, maxBlock, false, true, false);
     key.assign ((size_t) maxBlock, 0.0f);
+    sibEvent.assign ((size_t) maxBlock, 0.0f);
+    sibKey.assign ((size_t) maxBlock, 0.0f);
+    preTune.resize (std::max (latencyFull, latencyLow) + 16);
 
     trimSm.reset (sr, 0.03);
     outSm.reset (sr, 0.03);
@@ -52,6 +55,7 @@ void VocalChain::reset()
     pitch.reset(); rider.reset(); mic.reset(); deesser.reset(); res.reset(); comp.reset(); sat.reset();
     tone.reset(); duckKey.reset(); echo.reset(); space.reset(); width.reset();
     for (auto& d : dryLine) d.reset();
+    preTune.reset();
     dryBuf.clear(); fxIn.clear(); echoBuf.clear();
     trimSm.setCurrentAndTargetValue (trimSm.getTargetValue());
     outSm.setCurrentAndTargetValue (outSm.getTargetValue());
@@ -98,6 +102,19 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
         }
     }
 
+    // TAME key: mono copy before TUNE, read back ~2 ms ahead of the TUNE output
+    {
+        const int look = std::max (1, (int) std::lround (0.002 * sr));
+        const int d = std::max (0, pitch.getLatencySamples() - look);
+        for (int i = 0; i < n; ++i)
+        {
+            float m = 0.0f;
+            for (int c = 0; c < nc; ++c) m += ch[c][i];
+            preTune.push (m / (float) nc);
+            sibKey[(size_t) i] = preTune.readInt (d + 1);
+        }
+    }
+
     // 2) TUNE (pitch correction; pure delay when off so latency is constant)
     pitch.process (ch, nc, n, p.tuneOn, p.tuneMask, p.tuneSpeed, p.tuneHumanize, p.tuneRefMode, p.tuneRefCents);
     meters.pitchIn = pitch.getDetectedMidiNote();
@@ -114,7 +131,12 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
     mic.process (ch, nc, n, p.mic, p.micProx, p.micColor);
 
     // 4) Tame (de-esser)
-    deesser.process (ch, nc, n, p.tame, p.deessFreq, p.deessRange);
+    {
+        dsp::DeEsser::Settings ds;
+        ds.amount01 = p.tame; ds.freqHz = p.deessFreq; ds.rangeDb = p.deessRange; ds.sens01 = p.deessSens;
+        ds.autoFreq = p.deessAuto; ds.narrow = p.deessNarrow; ds.listen = p.deessListen;
+        deesser.process (ch, nc, n, ds, sibKey.data(), pitch.isPeriodicNow(), sibEvent.data());
+    }
 
     // 5) Smooth Res (dynamic resonance tamer)
     res.process (ch, nc, n, p.smoothRes, p.resDepth, p.resSpeed, p.resSharp);
@@ -138,6 +160,13 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
         echoBuf.clear (c, 0, n);
     }
     duckKey.process (fxIn.getArrayOfReadPointers(), nc, n, key.data());
+    // S-protect: S events don't splash into the echo / reverb sends
+    if (p.sProtect)
+        for (int c = 0; c < nc; ++c)
+        {
+            auto* f = fxIn.getWritePointer (c);
+            for (int i = 0; i < n; ++i) f[i] *= 1.0f - 0.9f * sibEvent[(size_t) i];
+        }
 
     echo.process (fxIn.getArrayOfReadPointers(), nc, n, key.data(), echoBuf.getArrayOfWritePointers(),
                   p.echo, p.echoMs, p.echoFeedback, p.echoLowCut, p.echoHighCut, p.echoWow, p.echoDuck, p.duckReleaseMs);

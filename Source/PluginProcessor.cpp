@@ -26,6 +26,8 @@ VocalEraProcessor::VocalEraProcessor()
     raw.air = get (pid::air); raw.echo = get (pid::echo); raw.space = get (pid::space); raw.width = get (pid::width);
     raw.micProx = get (pid::micProx); raw.micColor = get (pid::micColor);
     raw.deessFreq = get (pid::deessFreq); raw.deessRange = get (pid::deessRange);
+    raw.deessAuto = get (pid::deessAuto); raw.deessSens = get (pid::deessSens); raw.deessMode = get (pid::deessMode);
+    raw.deessListen = get (pid::deessListen); raw.sProtect = get (pid::sProtect);
     raw.resDepth = get (pid::resDepth); raw.resSpeed = get (pid::resSpeed); raw.resSharp = get (pid::resSharp);
     raw.compMode = get (pid::compMode); raw.compThresh = get (pid::compThresh); raw.compRatio = get (pid::compRatio);
     raw.compAttack = get (pid::compAttack); raw.compRelease = get (pid::compRelease);
@@ -134,6 +136,11 @@ void VocalEraProcessor::updateParams() noexcept
     p.tame = getP (raw.tame) * 0.01f;
     p.deessFreq = getP (raw.deessFreq);
     p.deessRange = getP (raw.deessRange);
+    p.deessSens = getP (raw.deessSens) * 0.01f;
+    p.deessAuto = getP (raw.deessAuto) > 0.5f;
+    p.deessNarrow = getP (raw.deessMode) > 0.5f;
+    p.deessListen = getP (raw.deessListen) > 0.5f;
+    p.sProtect = getP (raw.sProtect) > 0.5f;
     p.smoothRes = getP (raw.smoothRes) * 0.01f;
     p.resDepth = getP (raw.resDepth);
     p.resSpeed = getP (raw.resSpeed) * 0.01f;
@@ -217,6 +224,8 @@ void VocalEraProcessor::applyEasyMacros (cb::ChainParams& p) const noexcept
 
     // CLEAN: less S, fewer harsh resonances, a little more low cut and control
     p.tame = c01 (p.tame + 0.35f * clean);
+    p.deessRange = juce::jlimit (0.0f, 24.0f, p.deessRange + 6.0f * std::max (0.0f, clean));
+    p.deessSens = c01 (p.deessSens + 0.25f * clean);
     p.smoothRes = c01 (p.smoothRes + 0.30f * clean);
     p.tone.hpfHz = juce::jlimit (20.0f, 400.0f, p.tone.hpfHz * std::exp2 (0.7f * clean));
     p.smooth = c01 (p.smooth + 0.12f * clean);
@@ -306,6 +315,8 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     hold (meters.outPeak, m.outPeak);
     hold (meters.compGrDb, m.compGrDb);
     hold (meters.deessGrDb, m.deessGrDb);
+    hold (meters.deessUiDb, m.deessGrDb);
+    hold (meters.compUiDb, m.compGrDb);
     hold (meters.resCutDb, m.resCutDb);
     meters.rideDb.store (m.rideDb);
     meters.pitchIn.store (m.pitchIn);

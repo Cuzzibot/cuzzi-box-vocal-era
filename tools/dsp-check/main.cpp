@@ -754,6 +754,7 @@ int main()
             q.prepareToPlay (48000.0, 256);
             q.loadEra (2);
             setParam (q, cb::pid::echo, 0.0f); setParam (q, cb::pid::space, 0.0f); setParam (q, cb::pid::width, 0.0f);
+            setParam (q, cb::pid::drive, 0.0f); setParam (q, cb::pid::air, 0.0f); // keep generated HF out of the measurement
             setParam (q, cb::pid::easyClean, clean);
             juce::Random r (9);
             cb::dsp::Biquad hp; hp.set (cb::dsp::FType::HighPass, 48000.0, 5000.0, 0.7);
@@ -773,14 +774,106 @@ int main()
             }
             return (float) (10.0 * std::log10 (eh / ea));
         };
-        const float h50 = hfRatio (50.0f), h100 = hfRatio (100.0f);
-        std::cout << "EASY CLEAN 50 -> 100: >5 kHz share " << h50 << " -> " << h100 << " dB" << std::endl;
-        CHECK (h100 < h50 - 1.0f, "EASY CLEAN does not reduce the sibilant band");
+        const float h50 = hfRatio (0.0f), h100 = hfRatio (100.0f); // full CLEAN sweep
+        std::cout << "EASY CLEAN 0 -> 100: >5 kHz share " << h50 << " -> " << h100 << " dB" << std::endl;
+        CHECK (h100 < h50 - 2.0f, "EASY CLEAN does not reduce the sibilant band");
         setParam (p, cb::pid::easyTune, 60.0f);
         setParam (p, cb::pid::easyClean, 100.0f); setParam (p, cb::pid::easyWarm, 0.0f); setParam (p, cb::pid::easyBig, 100.0f); setParam (p, cb::pid::easySpace, 100.0f);
         bool finite;
         const float pk = runNoise (p, 2, 256, 200, rng, finite);
         CHECK (finite && pk < 8.0f, "EASY macro extremes problem");
+    }
+
+    // 5k) TAME v2 (sibilance-tracking de-esser): S events reduced, vowels
+    //     (body) nearly untouched; S-protect keeps S out of the reverb send
+    {
+        const float fs = 48000.0f;
+        juce::Random r (11);
+        std::vector<float> take; std::vector<char> isS;
+        float ph = 0.0f, prevN = 0.0f;
+        for (int k = 0; k < 16; ++k)
+        {
+            for (int i = 0; i < (int) (0.09f * fs); ++i) // "S": bright noise burst
+            {
+                const float nz = r.nextFloat() * 2.0f - 1.0f;
+                const float hp = nz - prevN; prevN = nz;
+                const float t = (float) i / (0.09f * fs);
+                take.push_back (0.12f * hp * std::sin (juce::MathConstants<float>::pi * t)); isS.push_back (1);
+            }
+            const float f0 = 180.0f + 20.0f * (float) (k % 5);
+            for (int i = 0; i < (int) (0.40f * fs); ++i) // vowel with bright harmonics
+            {
+                const float t = (float) i / fs;
+                ph += 2.0f * juce::MathConstants<float>::pi * f0 / fs;
+                if (ph > 6.2831853f) ph -= 6.2831853f;
+                float v = 0.0f;
+                for (int h = 1; h <= 30; ++h) v += 0.22f / (float) h * std::sin (ph * (float) h);
+                take.push_back (v * std::min (1.0f, std::min (t, 0.4f - t) / 0.02f)); isS.push_back (0);
+            }
+        }
+        auto render = [&] (float tame, bool sprot, float space)
+        {
+            VocalEraProcessor p;
+            p.prepareToPlay (fs, 256);
+            p.loadEra (2);
+            for (auto [id, v] : { std::pair { cb::pid::tame, tame }, std::pair { cb::pid::echo, 0.0f }, std::pair { cb::pid::space, space },
+                                  std::pair { cb::pid::width, 0.0f }, std::pair { cb::pid::ride, 0.0f }, std::pair { cb::pid::smoothRes, 0.0f },
+                                  std::pair { cb::pid::sProtect, sprot ? 1.0f : 0.0f }, std::pair { cb::pid::spaceDuck, 0.0f } })
+                setParam (p, id, v);
+            setParam (p, cb::pid::tuneOn, 1.0f); setParam (p, cb::pid::tuneSpeed, 0.0f); // voicing detector on, ~no correction
+            std::vector<float> out;
+            for (size_t pos = 0; pos + 256 <= take.size(); pos += 256)
+            {
+                juce::AudioBuffer<float> buf (2, 256);
+                for (int i = 0; i < 256; ++i) { buf.setSample (0, i, take[pos + (size_t) i]); buf.setSample (1, i, take[pos + (size_t) i]); }
+                juce::MidiBuffer m; p.processBlock (buf, m);
+                for (int i = 0; i < 256; ++i) out.push_back (buf.getSample (0, i));
+            }
+            return out;
+        };
+        const int lat = 774;
+        auto measure = [&] (const std::vector<float>& y, bool sPart, bool hfOnly)
+        {
+            cb::dsp::Biquad hp; hp.set (cb::dsp::FType::HighPass, fs, 4000.0, 0.7);
+            double e = 0.0; long n = 0;
+            for (size_t i = 0; i + (size_t) lat < y.size(); ++i)
+            {
+                const float v = y[i + (size_t) lat];
+                const float h = hp.process (v, 0);
+                if (i > (size_t) fs && (isS[i] != 0) == sPart) { const float w = hfOnly ? h : v; e += (double) w * w; ++n; }
+            }
+            return (float) (10.0 * std::log10 (e / std::max (1L, n) + 1e-20));
+        };
+        const auto off = render (0.0f, true, 0.0f);
+        for (float amt : { 30.0f, 60.0f, 100.0f })
+        {
+            const auto on = render (amt, true, 0.0f);
+            const float sRed = measure (off, true, true) - measure (on, true, true);
+            const float body = measure (on, false, false) - measure (off, false, false);
+            const float bodyHf = measure (on, false, true) - measure (off, false, true);
+            std::cout << "TAME v2 @" << amt << "%: S band (4 kHz+) reduced " << sRed << " dB; vowel body level change " << body
+                      << " dB (vowel >4 kHz " << bodyHf << " dB)" << std::endl;
+            CHECK (sRed > (amt > 90.0f ? 6.0f : amt > 50.0f ? 5.0f : 2.0f), "TAME v2: sibilance not reduced enough");
+            CHECK (std::abs (body) < 0.5f, "TAME v2: vowel body level changed");
+            CHECK (bodyHf > -2.0f, "TAME v2: dulls the vowels");
+        }
+        // S-protect: reverb wet energy during S, protect on vs off (TAME off so only the send changes)
+        const auto dryNoFx = render (0.0f, false, 0.0f), wetP = render (0.0f, true, 60.0f), wetN = render (0.0f, false, 60.0f);
+        auto wetS = [&] (const std::vector<float>& y)
+        {
+            // high band of the effect return during each S and 120 ms after it
+            cb::dsp::Biquad hp; hp.set (cb::dsp::FType::HighPass, fs, 4000.0, 0.7);
+            double e = 0.0; long n = 0; int since = 1 << 20;
+            for (size_t i = (size_t) fs; i + (size_t) lat < y.size(); ++i)
+            {
+                since = isS[i] ? 0 : since + 1;
+                const float w = hp.process (y[i + (size_t) lat] - dryNoFx[i + (size_t) lat], 0);
+                if (since < (int) (0.12f * fs)) { e += (double) w * w; ++n; }
+            }
+            return (float) (10.0 * std::log10 (e / std::max (1L, n) + 1e-20));
+        };
+        std::cout << "S-protect: reverb return during S " << wetS (wetP) - wetS (wetN) << " dB vs off" << std::endl;
+        CHECK (wetS (wetP) < wetS (wetN) - 1.0f, "S-protect has no effect");
     }
 
     // 6) CPU

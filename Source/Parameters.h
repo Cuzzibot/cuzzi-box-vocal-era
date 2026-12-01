@@ -43,6 +43,11 @@ namespace cb::pid
     // Advanced: de-esser
     inline constexpr const char* deessFreq  = "deessFreq";
     inline constexpr const char* deessRange = "deessRange";
+    inline constexpr const char* deessAuto  = "deessAuto";   // FREQ follows the S
+    inline constexpr const char* deessSens  = "deessSens";
+    inline constexpr const char* deessMode  = "deessMode";   // Wide / Narrow
+    inline constexpr const char* deessListen = "deessListen";
+    inline constexpr const char* sProtect   = "sProtect";    // keep S out of echo/reverb sends
     // Advanced: resonance tamer
     inline constexpr const char* resDepth = "resDepth";
     inline constexpr const char* resSpeed = "resSpeed";

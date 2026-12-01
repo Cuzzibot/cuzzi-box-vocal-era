@@ -95,6 +95,7 @@ public:
     float getAutoReferenceCents() const noexcept { return autoRef * 100.0f; }    // singer's estimate
     float getAutoReferenceConfidence() const noexcept { return autoConf; }       // 0..1
     float getShiftSemitones() const noexcept { return shift; }
+    bool isPeriodicNow() const noexcept { return periodic; } // this hop is pitched (no hold-over)
     float getDetectedMidiNote() const noexcept { return voiced ? detectedMidi : -1.0f; }
     float getCorrectedMidiNote() const noexcept { return voiced ? detectedMidi + shift : -1.0f; }
 
@@ -127,7 +128,7 @@ public:
                 decCount = 0;
                 det[(size_t) detW] = f;
                 detW = (detW + 1) & (detSize - 1);
-                if (++hopCount >= hop) { hopCount = 0; if (on) analyse (noteMask, human01, kCentre); else { voiced = false; periodic = false; shiftTarget = 0.0f; } }
+                if (++hopCount >= hop) { hopCount = 0; analyse (noteMask, human01, kCentre); if (! on) shiftTarget = 0.0f; } // detector always runs (voicing for TAME, REF learning)
             }
 
             shift = shiftTarget + kShift * (shift - shiftTarget);

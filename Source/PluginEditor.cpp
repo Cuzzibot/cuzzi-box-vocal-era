@@ -163,7 +163,9 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
     addDetail ("DRIVE", Items { { satMode, "MODE" }, { satMaxDrive, "MAX DRIVE" }, { satBias, "BIAS" } });
     addDetail ("SMOOTH", Items { { compMode, "MODE" }, { compThresh, "THRESH" }, { compRatio, "RATIO" }, { compAttack, "ATTACK" },
                                  { compRelease, "RELEASE" }, { tame, "TAME" }, { smoothRes, "RES" } },
-               "VOX = ONE-KNOB LEVELLER (THRESH/RATIO/TIMES AUTO)");
+               "VOX = ONE-KNOB LEVELLER. TAME = DE-ESS (MORE IN ADV)");
+    details.back()->addMeter ("S GR", [this] { return -proc.meters.deessUiDb.exchange (0.0f); });
+    details.back()->addMeter ("COMP", [this] { return -proc.meters.compUiDb.exchange (0.0f); });
     addDetail ("TONE", Items { { toneTilt, "TILT" }, { warmth, "WARMTH" }, { presence, "PRESENCE" }, { air, "AIR" }, { hpf, "LOW CUT" } },
                "FULL 8-BAND EQ ON THE EQ SCREEN");
     addDetail ("ECHO", Items { { echoSync, "SYNC" }, { echoNote, "NOTE" }, { echoTime, "TIME" }, { echoFeedback, "FDBK" },

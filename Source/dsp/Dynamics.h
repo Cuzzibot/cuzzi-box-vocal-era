@@ -5,77 +5,150 @@
 namespace cb::dsp
 {
 //==============================================================================
-// TAME: split-band de-esser. Detects sibilance in a high band and only turns
-// that band down: out = x - hp(x) * (1 - g). With no reduction it is a null.
+// TAME: split-band de-esser. Only the sibilant band is turned down:
+// out = x - band(x) * (1 - g). With no reduction it is a null.
 class DeEsser
 {
 public:
+    // TAME v2: sibilance-tracking split-band de-esser.
+    //  * Detector: energy above ~4 kHz relative to the 200 Hz-3 kHz body, on a
+    //    copy of the vocal taken *before* TUNE. TUNE delays the main path, so
+    //    the detector sees each S ~2 ms early (lookahead) at no extra latency,
+    //    in MIX and TRACK alike.
+    //  * Adaptive: the threshold sits SENSITIVITY dB above a slow baseline of
+    //    the singer's own ratio, so dark and bright voices both work.
+    //  * Voicing-aware: while TUNE's detector hears a pitched vowel, the
+    //    ratio has to clear a higher bar, so bright vowels aren't ducked.
+    //  * Only the sibilant band is turned down (WIDE: shelf-like high band,
+    //    NARROW: a band around FREQ). FREQ follows the S (AUTO) or is manual.
+    //  * LISTEN solos the band being reduced. event() feeds S-protect for the
+    //    echo/reverb sends.
     void prepare (double sampleRate)
     {
         sr = sampleRate;
-        env.set (0.0005f, 0.06f, (float) sampleRate);
-        freqSm.prepare ((float) sampleRate, 0.05f, 6500.0f);
-        updateFilters (6500.0f);
+        const float fsr = (float) sampleRate;
+        sEnv.set (0.0005f, 0.015f, fsr);
+        bEnv.set (0.001f, 0.012f, fsr); // fast: an S right after a vowel must not be masked by its tail
+        kAtt = onePoleCoeff (0.001f, fsr);
+        kRel = onePoleCoeff (0.045f, fsr);
+        kBase = onePoleCoeff (3.0f, fsr);     // baseline rises slowly...
+        kBaseDn = onePoleCoeff (0.8f, fsr);   // ...and falls faster (tracks the vowels, not S tails)
+        kFreq = onePoleCoeff (0.15f, fsr);
+        dHp1.set (FType::HighPass, sr, 4000.0, 0.707); dHp2.c = dHp1.c;
+        bHp.set (FType::HighPass, sr, 200.0, 0.707); bLp.set (FType::LowPass, sr, 3000.0, 0.707);
+        static constexpr float probe[3] = { 4800.0f, 6800.0f, 9200.0f };
+        for (int b = 0; b < 3; ++b) probes[(size_t) b].set (FType::BandPass, sr, std::min ((double) probe[b], sr * 0.45), 2.0);
+        freq = 6500.0f;
+        updateSplit (freq, false);
         reset();
     }
 
-    void reset() noexcept { detect.reset(); detect2.reset(); split.reset(); env.reset(); gr = 1.0f; }
-
-    // amount01 = Tame macro. rangeDb = max reduction.
-    void process (float* const* ch, int numCh, int n, float amount01, float freqHz, float rangeDb) noexcept
+    void reset() noexcept
     {
-        // Tame macro -> threshold + ratio together
-        const float thresholdDb = -8.0f - 34.0f * amount01;
-        const float slope = 1.0f - 1.0f / (2.0f + 6.0f * amount01);
-        const bool active = amount01 > 0.0005f;
-        freqSm.target = freqHz;
+        dHp1.reset(); dHp2.reset(); bHp.reset(); bLp.reset(); split.reset(); split2.reset();
+        for (auto& p : probes) p.reset();
+        sEnv.reset(); bEnv.reset();
+        grDb = 0.0f; baseline = -18.0f; ev = 0.0f;
+        probeE.fill (0.0f);
+    }
 
+    struct Settings { float amount01 = 0.3f, freqHz = 6500.0f, rangeDb = 10.0f, sens01 = 0.5f; bool autoFreq = true, narrow = false, listen = false; };
+
+    // key: mono pre-TUNE vocal, aligned ~2 ms ahead of ch (nullptr = use ch).
+    // eventOut (optional): 0..1 sibilance event per sample (for S-protect).
+    void process (float* const* ch, int numCh, int n, const Settings& st, const float* key, bool voiced, float* eventOut) noexcept
+    {
+        const bool active = st.amount01 > 0.0005f;
+        // amount sets the depth (share of RANGE) and leans on the threshold a little
+        const float depth = st.rangeDb * std::min (1.0f, 0.1f + 1.2f * st.amount01);
+        const float offset = 13.0f - 10.0f * std::clamp (st.sens01, 0.0f, 1.0f) - 3.0f * st.amount01 + (voiced ? 4.0f : 0.0f);
+        const float targetFreq = std::clamp (st.freqHz, 2000.0f, 12000.0f);
         for (int start = 0; start < n; start += 32)
         {
             const int len = std::min (32, n - start);
-            const float before = freqSm.current;
-            if (differs (freqSm.next (len), before)) updateFilters (freqSm.current);
+            // frequency: follow the S (energy-weighted log centre of 3 probes) or manual
+            float want = targetFreq;
+            if (st.autoFreq)
+            {
+                static constexpr float probe[3] = { 4800.0f, 6800.0f, 9200.0f };
+                const float tot = probeE[0] + probeE[1] + probeE[2];
+                if (tot > 1.0e-9f)
+                {
+                    float lg = 0.0f;
+                    for (int b = 0; b < 3; ++b) lg += probeE[(size_t) b] / tot * std::log2 (probe[b]);
+                    want = std::clamp (std::exp2 (lg), 4000.0f, 10000.0f);
+                }
+            }
+            const float kf = std::pow (kFreq, (float) len);
+            const float nf = want + kf * (freq - want);
+            if (std::abs (nf - freq) > 5.0f || st.narrow != lastNarrow) { freq = nf; updateSplit (freq, st.narrow); }
 
             for (int i = start; i < start + len; ++i)
             {
-                float peak = 0.0f;
-                for (int c = 0; c < numCh; ++c)
-                    peak = std::max (peak, std::abs (detect2.process (detect.process (ch[c][i], c), c)));
-
-                const float e = env.process (peak);
-                float target = 1.0f;
-                if (active)
+                float kx = 0.0f;
+                if (key != nullptr) kx = key[i];
+                else { for (int c = 0; c < numCh; ++c) kx += ch[c][i]; kx /= (float) numCh; }
+                const float sb = dHp2.process (dHp1.process (kx, 0), 0);
+                const float bb = bLp.process (bHp.process (kx, 0), 0);
+                const float es = sEnv.process (sb * sb), eb = bEnv.process (bb * bb);
+                const float ratio = 10.0f * std::log10 ((es + 1.0e-10f) / (eb + 1.0e-9f));
+                const bool loud = es > 1.0e-7f || eb > 1.0e-5f; // S band or body present (~-70 / -50 dBFS)
+                float target = 0.0f;
+                float e01 = 0.0f;
+                if (loud)
                 {
-                    const float over = gainToDb (e) - thresholdDb;
-                    if (over > 0.0f) target = dbToGain (-std::min (rangeDb, over * slope));
+                    const float over = ratio - (baseline + offset);
+                    if (over > 0.0f)
+                    {
+                        e01 = std::min (1.0f, over / 8.0f);
+                        if (active) target = std::min (depth, over * 3.0f);
+                        for (int b = 0; b < 3; ++b) { const float v = probes[(size_t) b].process (kx, 0); probeE[(size_t) b] = 0.999f * probeE[(size_t) b] + 0.001f * v * v; }
+                    }
+                    else
+                        baseline = ratio + (ratio > baseline ? kBase : kBaseDn) * (baseline - ratio); // learn the singer (non-S frames)
+                    baseline = std::clamp (baseline, -40.0f, 0.0f);
                 }
-                gr = target + 0.995f * (gr - target);
-                const float k = 1.0f - gr;
+                grDb = target + (target > grDb ? kAtt : kRel) * (grDb - target);
+                ev = e01 + (e01 > ev ? kAtt : kRel) * (ev - e01);
+                if (eventOut != nullptr) eventOut[i] = ev;
+                const float k = 1.0f - dbToGain (-grDb);
                 for (int c = 0; c < numCh; ++c)
                 {
-                    const float hp = split.process (ch[c][i], c);
-                    ch[c][i] -= hp * k;
+                    float band = split.process (ch[c][i], c);
+                    if (st.narrow) band = split2.process (band, c);
+                    ch[c][i] = st.listen ? band : ch[c][i] - band * k;
                 }
-                maxReductionDb = std::max (maxReductionDb, -gainToDb (gr));
+                maxReductionDb = std::max (maxReductionDb, grDb);
             }
         }
     }
 
     float takeMaxReductionDb() noexcept { const float r = maxReductionDb; maxReductionDb = 0.0f; return r; }
+    float getFrequency() const noexcept { return freq; }
+    float getBaselineDb() const noexcept { return baseline; }
 
 private:
-    void updateFilters (float f) noexcept
+    void updateSplit (float f, bool narrow) noexcept
     {
-        detect.set (FType::HighPass, sr, f, 0.707);
-        detect2.set (FType::Peak, sr, f * 1.2, 0.8, 4.0);
-        split.set (FType::HighPass, sr, f * 0.85, 0.6);
+        lastNarrow = narrow;
+        if (narrow)
+        {
+            // band around f: HP + LP (an octave wide), sums back cleanly when unreduced
+            split.set (FType::HighPass, sr, f * 0.7, 0.707);
+            split2.set (FType::LowPass, sr, std::min ((double) f * 1.45, sr * 0.45), 0.707);
+        }
+        else
+            split.set (FType::HighPass, sr, f * 0.6, 0.6);
     }
 
     double sr = 44100.0;
-    Biquad detect, detect2, split;
-    EnvFollower env;
-    BlockSmoother freqSm;
-    float gr = 1.0f, maxReductionDb = 0.0f;
+    Biquad dHp1, dHp2, bHp, bLp, split, split2;
+    std::array<Biquad, 3> probes;
+    std::array<float, 3> probeE {};
+    EnvFollower sEnv, bEnv;
+    float kAtt = 0.9f, kRel = 0.999f, kBase = 0.9999f, kBaseDn = 0.9999f, kFreq = 0.999f;
+    float grDb = 0.0f, baseline = -18.0f, ev = 0.0f, freq = 6500.0f, maxReductionDb = 0.0f;
+    bool lastNarrow = false;
 };
 
 //==============================================================================

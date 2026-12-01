@@ -25,7 +25,8 @@ struct ChainParams
     bool tuneOn = false; int tuneMask = 0xFFF; float tuneSpeed = 0.5f, tuneHumanize = 0.2f;
     int tuneRefMode = 0; float tuneRefCents = 0.0f; // 0 A440, 1 auto (from the singer), 2 manual
     int   mic = 0;      float micProx = 0.5f, micColor = 0.5f;
-    float tame = 0.3f,  deessFreq = 6500.0f, deessRange = 10.0f;
+    float tame = 0.3f,  deessFreq = 6500.0f, deessRange = 10.0f, deessSens = 0.5f;
+    bool deessAuto = true, deessNarrow = false, deessListen = false, sProtect = true;
     float smoothRes = 0.25f, resDepth = 8.0f, resSpeed = 0.5f, resSharp = 0.5f;
     float smooth = 0.4f; int compMode = 0; // 0 Opto, 1 FET, 2 Vox
     float compThresh = -24.0f, compRatio = 4.0f, compAttack = 10.0f, compRelease = 150.0f;
@@ -91,7 +92,8 @@ private:
 
     std::array<dsp::DelayLine, 2> dryLine;
     juce::AudioBuffer<float> dryBuf, fxIn, echoBuf;
-    std::vector<float> key;
+    std::vector<float> key, sibEvent, sibKey;
+    dsp::DelayLine preTune; // mono pre-TUNE copy -> TAME lookahead key
 
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> trimSm { 1.0f }, outSm { 1.0f };
     juce::SmoothedValue<float> mixSm, bypassSm;

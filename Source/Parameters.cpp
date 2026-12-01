@@ -137,7 +137,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 
     addGroup ("deess", "De-Ess",
         std::make_unique<APF> (id (pid::deessFreq), "De-Ess Freq", skewed (2000.0f, 12000.0f, 6000.0f, 1.0f), 6500.0f, hzAttr()),
-        std::make_unique<APF> (id (pid::deessRange), "De-Ess Range", juce::NormalisableRange<float> (0.0f, 24.0f, 0.1f), 10.0f, withUnit ("dB")));
+        std::make_unique<APF> (id (pid::deessRange), "De-Ess Range", juce::NormalisableRange<float> (0.0f, 24.0f, 0.1f), 10.0f, withUnit ("dB")),
+        std::make_unique<APB> (id (pid::deessAuto), "De-Ess Auto Freq", true),
+        std::make_unique<APF> (id (pid::deessSens), "De-Ess Sensitivity", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pctAttr()),
+        std::make_unique<APC> (id (pid::deessMode), "De-Ess Band", juce::StringArray { "Wide", "Narrow" }, 0),
+        std::make_unique<APB> (id (pid::deessListen), "De-Ess Listen", false),
+        std::make_unique<APB> (id (pid::sProtect), "S-Protect Sends", true));
 
     addGroup ("res", "Smooth Res",
         std::make_unique<APF> (id (pid::resDepth), "Res Depth", juce::NormalisableRange<float> (0.0f, 18.0f, 0.1f), 8.0f, withUnit ("dB")),

@@ -18,7 +18,8 @@ AdvancedPanel::AdvancedPanel (juce::AudioProcessorValueTreeState& s) : apvts (s)
     using namespace pid;
     addSection (0, "RIDE",       { { rideTarget, "TARGET" }, { rideSpeed, "SPEED" } });
     addSection (0, "MIC",        { { micProx, "PROX" }, { micColor, "COLOR" } });
-    addSection (0, "TAME",       { { deessFreq, "FREQ" }, { deessRange, "RANGE" } });
+    addSection (0, "TAME",       { { deessAuto, "AUTO" }, { deessFreq, "FREQ" }, { deessRange, "RANGE" }, { deessSens, "SENS" },
+                                   { deessMode, "BAND" }, { deessListen, "LISTEN" }, { sProtect, "S-PROT" } });
     addSection (0, "SMOOTH RES", { { resDepth, "DEPTH" }, { resSpeed, "SPEED" }, { resSharp, "SHARP" } });
     addSection (0, "SMOOTH",     { { compMode, "MODE" }, { compThresh, "THRESH" }, { compRatio, "RATIO" },
                                    { compAttack, "ATTACK" }, { compRelease, "RELEASE" } });
