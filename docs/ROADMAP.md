@@ -70,7 +70,12 @@ high-impact first.
       test +2.8 dBTP -> -1.0 dBTP; bit-identical below the ceiling. MIX latency
       now 850 smp (17.7 ms); TRACK unchanged 236 smp (4.9 ms)
 - [ ] Clean low-cut + air shelf (exist; voicing pass)
-- [ ] Harmony stack (+3rd/+5th/octave, formant-safe) [cost: high]
+- [x] Harmony stack (+3rd/+5th/octave, formant-safe): Advanced > HARMONY (LEVEL, VOICES: +3rd, +5th, +3rd & +5th, Oct Up, Oct Down).
+  Own streaming TD-PSOLA fed from the pre-TUNE vocal, using TUNE's period; voices follow the key (diatonic 3rd/5th from the
+  scale mask, chromatic 4/7 fallback) and land on the corrected note; aligned with TUNE's MIX latency (no extra delay);
+  muted in TRACK (latency stays 238). Test (A3 vowel in A major): 100% of voice energy on the C#4 / E4 / A4 / A2 harmonics,
+  spectral centroid 846-1022 Hz vs lead 912 Hz (formants stay put; a resampling shifter would move it by the interval).
+  Octave down is the weak case (only 10% energy on the odd 110 Hz harmonics, so it reads as thickening). Below ~125 Hz no harmony.
 
 ## Milestone 4: workflow
 - [ ] Preset browser: factory per era, user save/load, categories, next/prev

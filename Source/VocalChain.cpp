@@ -21,6 +21,9 @@ void VocalChain::prepare (double sampleRate, int maxBlockSize, int numChannels)
     space.prepare (sr);
     width.prepare (sr);
     limiter.prepare (sr);
+    harm.prepare (sr, pitch.getLatencySamples (false));
+    harmBuf.setSize (2, maxBlock, false, true, false);
+    harmIn.assign ((size_t) maxBlock, 0.0f);
     limiter.setLowLatency (trackMode);
 
     chainFull = pitch.getLatencySamples (false) + sat.getLatencySamples (false) + width.getLatencySamples();
@@ -60,7 +63,7 @@ void VocalChain::setTrackMode (bool track) noexcept
 void VocalChain::reset()
 {
     pitch.reset(); rider.reset(); mic.reset(); deesser.reset(); res.reset(); comp.reset(); sat.reset();
-    tone.reset(); duckKey.reset(); echo.reset(); space.reset(); width.reset(); limiter.reset();
+    tone.reset(); duckKey.reset(); echo.reset(); space.reset(); width.reset(); limiter.reset(); harm.reset();
     for (auto& d : dryLine) d.reset();
     preTune.reset();
     dryBuf.clear(); fxIn.clear(); echoBuf.clear();
@@ -122,8 +125,45 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
         }
     }
 
+    // HARMONY voices from the pre-TUNE vocal (aligned with TUNE's MIX output)
+    const bool harmActive = p.harmony > 0.0005f && ! trackMode;
+    if (harmActive)
+    {
+        for (int i = 0; i < n; ++i) { float m = 0.0f; for (int c = 0; c < nc; ++c) m += ch[c][i]; harmIn[(size_t) i] = m / (float) nc; }
+        harmBuf.clear (0, n); harmBuf.clear (1, n);
+        std::array<float, dsp::Harmony::kVoices> ratio { 0.0f, 0.0f }, pan { 0.0f, 0.0f };
+        const float det = pitch.getDetectedMidiNote(), cor = pitch.getCorrectedMidiNote();
+        if (det > 0.0f)
+        {
+            const int mask = p.tuneMask == 0 ? 0xFFF : p.tuneMask;
+            const float base = p.tuneOn ? cor : det;
+            const int nb = (int) std::lround (base - pitch.getReferenceCents() * 0.01f);
+            auto up = [&] (int steps, int fallback)
+            {
+                // diatonic: count scale notes above the sung note
+                if (mask == 0xFFF) return fallback;
+                int m = nb, k = 0;
+                for (int s = 1; s <= 12 && k < steps; ++s) { m = nb + s; if ((mask >> (((m % 12) + 12) % 12)) & 1) ++k; }
+                return k == steps ? m - nb : fallback;
+            };
+            auto r = [&] (float semis) { return std::exp2 ((base + semis - det) / 12.0f); };
+            switch (p.harmMode)
+            {
+                case 0: ratio[0] = r ((float) up (2, 4)); pan[0] = 0.25f; break;
+                case 1: ratio[0] = r ((float) up (4, 7)); pan[0] = -0.25f; break;
+                case 2: ratio[0] = r ((float) up (2, 4)); pan[0] = -0.6f; ratio[1] = r ((float) up (4, 7)); pan[1] = 0.6f; break;
+                case 3: ratio[0] = r (12.0f); break;
+                default: ratio[0] = r (-12.0f); break;
+            }
+        }
+        harm.process (harmIn.data(), harmBuf.getWritePointer (0), harmBuf.getWritePointer (1), n, pitch.getPeriodSamples(),
+                      pitch.isPeriodicNow(), ratio, pan, 0.8f * p.harmony);
+    }
+
     // 2) TUNE (pitch correction; pure delay when off so latency is constant)
     pitch.process (ch, nc, n, p.tuneOn, p.tuneMask, p.tuneSpeed, p.tuneHumanize, p.tuneRefMode, p.tuneRefCents);
+    if (harmActive)
+        for (int c = 0; c < nc; ++c) juce::FloatVectorOperations::add (ch[c], harmBuf.getReadPointer (nc > 1 ? c : 0), n);
     meters.pitchIn = pitch.getDetectedMidiNote();
     meters.pitchOut = pitch.getCorrectedMidiNote();
     meters.tuneRefCents = pitch.getReferenceCents();

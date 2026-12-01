@@ -19,6 +19,8 @@ inline juce::String plainHelp (const juce::String& paramId, const juce::String& 
         { "tuneMidi",   "MIDI: play notes into the plug-in. SCALE = held notes become the scale, NOTES = sing exactly the note you hold." },
         { "tuneAutoFix","AUTO-FIX: fixes warble, robotic steps and tuned breaths by itself, within safe limits." },
         { "echoThrow",  "THROW: hold to throw the vocal into a long echo; let go and it rings out." },
+        { "harmony",    "HARMONY: adds backing voices that follow your key (MIX mode only)." },
+        { "harmMode",   "VOICES: +3rd, +5th, both, or an octave up / down." },
         { "limitOn",    "LIMIT: a final true-peak limiter so the output never clips, even between samples." },
         { "limitCeiling", "CEILING: the loudest the output may get (dB true peak). -1 is a safe default." },
         { "deessFreq",  "FREQ: where the S lives (used when AUTO is off). 4-10 kHz is typical." },

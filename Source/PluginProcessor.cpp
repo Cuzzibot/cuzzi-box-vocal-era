@@ -28,7 +28,7 @@ VocalEraProcessor::VocalEraProcessor()
     raw.deessFreq = get (pid::deessFreq); raw.deessRange = get (pid::deessRange);
     raw.deessAuto = get (pid::deessAuto); raw.deessSens = get (pid::deessSens); raw.deessMode = get (pid::deessMode);
     raw.deessListen = get (pid::deessListen); raw.sProtect = get (pid::sProtect);
-    raw.tuneAutoFix = get (pid::tuneAutoFix); raw.tuneMidi = get (pid::tuneMidi); raw.echoThrow = get (pid::echoThrow);
+    raw.tuneAutoFix = get (pid::tuneAutoFix); raw.tuneMidi = get (pid::tuneMidi); raw.echoThrow = get (pid::echoThrow); raw.harmony = get (pid::harmony); raw.harmMode = get (pid::harmMode);
     raw.limitOn = get (pid::limitOn); raw.limitCeiling = get (pid::limitCeiling);
     raw.resDepth = get (pid::resDepth); raw.resSpeed = get (pid::resSpeed); raw.resSharp = get (pid::resSharp);
     raw.compMode = get (pid::compMode); raw.compThresh = get (pid::compThresh); raw.compRatio = get (pid::compRatio);
@@ -224,6 +224,8 @@ void VocalEraProcessor::updateParams() noexcept
     p.outputDb = getP (raw.output);
     p.bypass = getP (raw.bypass) > 0.5f;
     p.limitOn = getP (raw.limitOn) > 0.5f;
+    p.harmony = getP (raw.harmony) * 0.01f;
+    p.harmMode = juce::roundToInt (getP (raw.harmMode));
     p.limitCeilingDb = getP (raw.limitCeiling);
     applyEasyMacros (p);
     // SMART TUNE assist: bounded nudges on top of the user's TUNE settings

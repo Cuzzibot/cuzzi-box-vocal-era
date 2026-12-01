@@ -15,6 +15,7 @@
 #include "dsp/Width.h"
 #include "dsp/Rider.h"
 #include "dsp/Limiter.h"
+#include "dsp/Harmony.h"
 
 namespace cb
 {
@@ -27,6 +28,7 @@ struct ChainParams
     int tuneRefMode = 0; float tuneRefCents = 0.0f; // 0 A440, 1 auto (from the singer), 2 manual
     int   mic = 0;      float micProx = 0.5f, micColor = 0.5f;
     bool limitOn = true, echoThrow = false; float limitCeilingDb = -1.0f;
+    float harmony = 0.0f; int harmMode = 0;
     float tame = 0.3f,  deessFreq = 6500.0f, deessRange = 10.0f, deessSens = 0.5f;
     bool deessAuto = true, deessNarrow = false, deessListen = false, sProtect = true;
     float smoothRes = 0.25f, resDepth = 8.0f, resSpeed = 0.5f, resSharp = 0.5f;
@@ -81,6 +83,9 @@ private:
     double sr = 44100.0;
     int maxBlock = 512, numCh = 2, latency = 0, latencyFull = 0, latencyLow = 0, chainLatency = 0, chainFull = 0, chainLow = 0;
     dsp::TruePeakLimiter limiter;
+    dsp::Harmony harm;
+    juce::AudioBuffer<float> harmBuf;
+    std::vector<float> harmIn;
     bool trackMode = false;
 
     dsp::PitchSlot pitch;

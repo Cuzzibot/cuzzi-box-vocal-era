@@ -37,6 +37,7 @@ AdvancedPanel::AdvancedPanel (juce::AudioProcessorValueTreeState& s) : apvts (s)
     addSection (2, "SPACE",      { { spaceType, "TYPE" }, { spaceDecay, "DECAY" }, { spacePreDelay, "PRE" },
                                    { spaceDamp, "DAMP" }, { spaceDuck, "DUCK" } });
     addSection (2, "TUNE",       { { tuneMidi, "MIDI" }, { tuneAutoFix, "AUTO-FIX" } });
+    addSection (2, "HARMONY",    { { harmony, "LEVEL" }, { harmMode, "VOICES" } });
     addSection (2, "WIDTH",      { { widthMode, "MODE" }, { dblDetune, "DETUNE" }, { dblDelay, "DELAY" }, { widthLowCut, "TONE" } });
 
     closeButton.onClick = [this] { if (onClose) onClose(); };

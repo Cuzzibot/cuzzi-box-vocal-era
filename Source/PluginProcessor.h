@@ -201,7 +201,7 @@ private:
             *dblDelay, *dblDetune, *widthMode, *widthLowCut,
             *ride, *rideTarget, *rideSpeed, *toneTilt,
             *tuneOn, *tuneSpeed, *tuneHumanize, *tuneRefMode, *tuneRefCents,
-            *trackMode, *tuneAutoFix, *tuneMidi, *echoThrow, *limitOn, *limitCeiling, *duckRelease, *deessAuto, *deessSens, *deessMode, *deessListen, *sProtect, *easyClean, *easyWarm, *easyBig, *easySpace, *easyTune;
+            *trackMode, *tuneAutoFix, *tuneMidi, *echoThrow, *harmony, *harmMode, *limitOn, *limitCeiling, *duckRelease, *deessAuto, *deessSens, *deessMode, *deessListen, *sProtect, *easyClean, *easyWarm, *easyBig, *easySpace, *easyTune;
     } raw {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalEraProcessor)

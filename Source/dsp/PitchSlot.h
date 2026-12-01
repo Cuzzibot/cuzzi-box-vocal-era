@@ -100,6 +100,7 @@ public:
     float getAutoReferenceConfidence() const noexcept { return autoConf; }       // 0..1
     float getShiftSemitones() const noexcept { return shift; }
     bool isPeriodicNow() const noexcept { return periodic; } // this hop is pitched (no hold-over)
+    float getPeriodSamples() const noexcept { return period; }  // detected period at the host rate
 
     // SMART TUNE assist (set by AUTO-FIX from the message thread via the
     // processor; plain values read once per block)

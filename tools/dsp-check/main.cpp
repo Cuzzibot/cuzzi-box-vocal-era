@@ -1302,6 +1302,110 @@ int main()
         }
     }
 
+    // 5s) HARMONY: diatonic voices land on the right notes; formants stay put (PSOLA)
+    {
+        const float fs = 48000.0f;
+        auto vowel = [&] (std::vector<float>& x, float f0)
+        {
+            // harmonics shaped by two fixed formants (700 Hz, 1200 Hz) - a vowel "ah"
+            double ph = 0.0;
+            for (int i = 0; i < (int) (fs * 2.0f); ++i)
+            {
+                float v = 0.0f;
+                for (int h = 1; h * f0 < 5000.0f; ++h)
+                {
+                    const float fh = h * f0;
+                    const float env = std::exp (-std::pow ((fh - 700.0f) / 250.0f, 2.0f)) + 0.6f * std::exp (-std::pow ((fh - 1200.0f) / 300.0f, 2.0f)) + 0.05f;
+                    v += env * (float) std::sin (ph * h);
+                }
+                ph += 2.0 * juce::MathConstants<double>::pi * f0 / fs;
+                x.push_back (0.12f * v);
+            }
+        };
+        std::vector<float> x; vowel (x, 220.0f);
+        auto render = [&] (float level, int mode)
+        {
+            VocalEraProcessor p;
+            p.prepareToPlay (fs, 256);
+            p.loadEra (2);
+            for (auto [id, v] : { std::pair { cb::pid::echo, 0.0f }, std::pair { cb::pid::space, 0.0f }, std::pair { cb::pid::width, 0.0f },
+                                  std::pair { cb::pid::tuneOn, 0.0f }, std::pair { cb::pid::tuneKey, 9.0f }, std::pair { cb::pid::tuneScale, 0.0f },
+                                  std::pair { cb::pid::harmony, level }, std::pair { cb::pid::harmMode, (float) mode }, std::pair { cb::pid::drive, 0.0f },
+                                  std::pair { cb::pid::smooth, 0.0f }, std::pair { cb::pid::ride, 0.0f }, std::pair { cb::pid::limitOn, 0.0f } })
+                setParam (p, id, v);
+            p.setTuneNoteMask (cb::tuneScaleMask (9, 0)); // A major
+            std::vector<float> out;
+            for (size_t pos = 0; pos + 256 <= x.size(); pos += 256)
+            {
+                juce::AudioBuffer<float> buf (2, 256);
+                for (int i = 0; i < 256; ++i) { buf.setSample (0, i, x[pos + (size_t) i]); buf.setSample (1, i, x[pos + (size_t) i]); }
+                juce::MidiBuffer m; p.processBlock (buf, m);
+                for (int i = 0; i < 256; ++i) out.push_back (0.5f * (buf.getSample (0, i) + buf.getSample (1, i)));
+            }
+            return out;
+        };
+        // spectrum of the steady part: centroid (formant position) and share of energy on a harmonic grid
+        auto spectrum = [&] (const std::vector<float>& y)
+        {
+            constexpr int order = 15, N = 1 << order;
+            std::vector<float> d (2 * N, 0.0f);
+            const size_t off = y.size() - (size_t) N - 4000;
+            for (int i = 0; i < N; ++i) d[(size_t) i] = y[off + (size_t) i] * (0.5f - 0.5f * std::cos (2.0f * juce::MathConstants<float>::pi * (float) i / N));
+            juce::dsp::FFT fft (order); fft.performFrequencyOnlyForwardTransform (d.data());
+            d.resize (N / 2); for (auto& v : d) v *= v;
+            return d;
+        };
+        const float binHz = fs / (float) (1 << 15);
+        auto centroid = [&] (const std::vector<float>& S)
+        {
+            double num = 0, den = 0;
+            for (int b = (int) (60 / binHz); b < (int) (4000 / binHz); ++b) { num += (double) b * binHz * S[(size_t) b]; den += S[(size_t) b]; }
+            return (float) (num / den);
+        };
+        auto gridShare = [&] (const std::vector<float>& S, float f0, int stepK)
+        {
+            double on = 0, all = 0;
+            for (int b = (int) (60 / binHz); b < (int) (4000 / binHz); ++b)
+            {
+                const float f = (float) b * binHz; all += S[(size_t) b];
+                const int k = (int) std::lround (f / f0);
+                if (k >= 1 && (k - 1) % stepK == 0 && std::abs (f - (float) k * f0) < 0.015f * (float) k * f0 + 3.0f) on += S[(size_t) b];
+            }
+            return (float) (on / all);
+        };
+        const auto dry = render (0.0f, 0);
+        const float cDry = centroid (spectrum (dry));
+        for (int mode : { 0, 1, 2, 3, 4 })
+        {
+            const auto wet = render (100.0f, mode);
+            std::vector<float> hv (wet.size());
+            for (size_t i = 0; i < wet.size(); ++i) hv[i] = wet[i] - dry[i]; // the harmony voices alone
+            const auto S = spectrum (hv);
+            const float cH = centroid (S);
+            // A3 (220 Hz) in A major -> C#4 / E4 / both / A4 / A2
+            const float f3 = 277.18f, f5 = 329.63f;
+            const float share = mode == 0 ? gridShare (S, f3, 1) : mode == 1 ? gridShare (S, f5, 1)
+                              : mode == 2 ? gridShare (S, f3, 1) + gridShare (S, f5, 1) : mode == 3 ? gridShare (S, 440.0f, 1) : gridShare (S, 110.0f, 1);
+            const float odd = mode == 4 ? gridShare (S, 110.0f, 2) : 0.0f;
+            double e = 0; for (auto v : hv) e += (double) v * v;
+            double ed = 0; for (auto v : dry) ed += (double) v * v;
+            static const char* names[] = { "+3rd     ", "+5th     ", "+3rd&+5th", "Oct Up   ", "Oct Down " };
+            std::cout << "HARMONY " << names[mode] << ": " << juce::roundToInt (share * 100) << "% of voice energy on the target harmonics"
+                      << (mode == 4 ? juce::String (" (") + juce::String (juce::roundToInt (odd * 100)) + "% on odd 110 Hz harmonics)" : juce::String())
+                      << ", level " << 10.0 * std::log10 (e / ed) << " dB vs lead, spectral centroid " << cH << " Hz vs lead " << cDry << " Hz" << std::endl;
+            CHECK (share > 0.9f, "HARMONY voice off its target note (mode " << mode << ")");
+            CHECK (cH / cDry < 1.2f && cH / cDry > 0.8f, "HARMONY formants moved (mode " << mode << ")");
+            if (mode == 4) CHECK (odd > 0.04f, "HARMONY octave down has no sub-octave periodicity");
+        }
+        {
+            // TRACK mode: no harmony (and no extra latency)
+            VocalEraProcessor p; setParam (p, cb::pid::trackMode, 1.0f); setParam (p, cb::pid::harmony, 100.0f);
+            p.prepareToPlay (fs, 256);
+            std::cout << "HARMONY in TRACK: latency " << p.getLatencySamples() << " samples (muted)" << std::endl;
+            CHECK (p.getLatencySamples() < 240, "HARMONY changed TRACK latency");
+        }
+    }
+
     // 6) CPU
     {
         VocalEraProcessor p;
