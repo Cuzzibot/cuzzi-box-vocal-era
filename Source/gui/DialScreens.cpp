@@ -418,6 +418,32 @@ TuneScreen::TuneScreen (VocalEraProcessor& p) : proc (p)
     speedAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, pid::tuneSpeed, speed);
     humAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, pid::tuneHumanize, humanize);
 
+    for (int i = 0; i < 3; ++i)
+    {
+        styles[(size_t) i].text = kTuneStyles[i].name;
+        styles[(size_t) i].setTooltip (i == 0 ? "Natural: ~80 ms retune, keeps vibrato and slides"
+                                     : i == 1 ? "Pop: ~16 ms retune, tight modern correction"
+                                              : "Hard: 0 ms snap, robotic");
+        styles[(size_t) i].onClick = [this, i]
+        {
+            auto set = [this] (const char* id, float v)
+            {
+                if (auto* prm = proc.apvts.getParameter (id))
+                {
+                    prm->beginChangeGesture();
+                    prm->setValueNotifyingHost (prm->convertTo0to1 (v));
+                    prm->endChangeGesture();
+                }
+            };
+            set (pid::tuneOn, 1.0f);
+            set (pid::tuneSpeed, kTuneStyles[i].retuneMs);
+            set (pid::tuneHumanize, kTuneStyles[i].humanize);
+            if (onTick) onTick();
+            repaint();
+        };
+        addAndMakeVisible (styles[(size_t) i]);
+    }
+
     refBox.addItemList (tuneRefModeNames(), 1);
     refBox.setTooltip ("Tuning reference: A440, AUTO (follows the singer's own reference) or MANUAL offset");
     addAndMakeVisible (refBox);
@@ -482,6 +508,12 @@ void TuneScreen::resized()
     r.removeFromTop (6);
 
     auto knobs = r.removeFromRight (120);
+    {
+        auto st = knobs.removeFromTop (16);
+        const int w = (st.getWidth() - 4) / 3;
+        for (auto& b : styles) { b.setBounds (st.removeFromLeft (w)); st.removeFromLeft (2); }
+        knobs.removeFromTop (3);
+    }
     auto refRow = knobs.removeFromTop (18);
     refRow.removeFromLeft (24); // "REF" label
     refBox.setBounds (refRow.removeFromLeft (56));
@@ -582,6 +614,15 @@ void TuneScreen::timerCallback()
         fixBtn.repaint();
         if (fixUndo.isVisible() != proc.canUndoTuneFix()) { fixUndo.setVisible (proc.canUndoTuneFix()); resized(); }
     }
+    {
+        const int hit = matchingTuneStyle (proc.apvts.getRawParameterValue (pid::tuneSpeed)->load(),
+                                           proc.apvts.getRawParameterValue (pid::tuneHumanize)->load());
+        for (int i = 0; i < 3; ++i)
+        {
+            const bool sel = i == hit;
+            if (styles[(size_t) i].selected != sel) { styles[(size_t) i].selected = sel; styles[(size_t) i].repaint(); }
+        }
+    }
     refCents.repaint();
     repaint (graphArea);
     if (now - shownAt < 600.0) repaint();
@@ -598,11 +639,12 @@ void TuneScreen::paint (juce::Graphics& g)
 
     // knob labels
     auto knobs = getLocalBounds().reduced (12, 8).withTrimmedTop (26).removeFromRight (120);
+    knobs.removeFromTop (19); // NATURAL / POP / HARD
     knobs.removeFromBottom (19); // FIX MY TUNE row
     auto labels = knobs.removeFromBottom (13);
     g.setFont (font (11.0f));
     g.setColour (green.withAlpha (0.85f));
-    g.drawText ("SPEED", labels.removeFromLeft (60), juce::Justification::centred, false);
+    g.drawText ("RETUNE", labels.removeFromLeft (60), juce::Justification::centred, false);
     g.drawText ("HUMANIZE", labels, juce::Justification::centred, false);
 
     // live pitch graph: +/-4 semitones around the sung note, lit lanes = enabled

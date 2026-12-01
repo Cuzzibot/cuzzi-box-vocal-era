@@ -60,9 +60,9 @@ inline juce::String plainHelp (const juce::String& paramId, const juce::String& 
         { "mix",      "MIX: blend between your dry vocal (0) and the full chain (100)." },
         { "output",   "OUTPUT: final level. The safety ceiling stops it from clipping." },
         { "tuneOn",   "TUNE: pitch correction on/off." },
-        { "tuneSpeed","SPEED: how fast notes are pulled in tune. Low = natural, high = hard snap." },
+        { "tuneSpeed","RETUNE: time to pull a note in, in milliseconds. 0 = hard snap (robotic), 16 = pop, 80+ = natural." },
         { "tuneHumanize", "HUMANIZE: leaves small natural drift alone." },
-        { "tuneRefMode", "REF: A440 standard tuning, AUTO follows your own tuning, MANUAL sets it in cents." },
+        { "tuneRefMode", "REF: A440 (standard). AUTO only follows a recording that is clearly off concert pitch (about 25 cents+). MANUAL sets an offset in cents." },
         { "trackMode","TRACK: low-latency mode for recording through the plug-in." },
     };
     auto it = help.find (paramId);

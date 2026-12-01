@@ -133,6 +133,7 @@ private:
     double fixShownAt = 0.0;
     bool wasFixing = false;
     juce::Slider speed, humanize;
+    std::array<KeyChip, 3> styles;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> keyAtt, scaleAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onAtt, fixAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> speedAtt, humAtt;
