@@ -107,7 +107,7 @@ compressor) > DRIVE > TONE / EQ > ECHO > SPACE > WIDTH > MIX > OUTPUT > FINAL li
 
 * Open with the round **TUNE** button. Set the key and scale, or press **AUTO KEY** while the beat plays
   (route the beat to the plug-in's sidechain for best results; without it, it listens to the vocal).
-* **SPEED** (how fast notes snap), **HUMANIZE** (keeps natural movement on held notes), **REF** (AUTO
+* **RETUNE** (milliseconds: 0 = hard snap, 16 = pop, 80+ = natural), **HUMANIZE** (keeps vibrato and drift), **NATURAL / POP / HARD** styles, **REF** (A440 by default; AUTO
   follows a singer who is consistently sharp or flat, e.g. +46 cents, so the take stays in tune with
   itself).
 * **FIX MY TUNE:** sing for about 8 seconds; it finds key, reference, speed and humanize for your take.

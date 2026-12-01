@@ -287,7 +287,7 @@ int main()
                 }
             return count > 0 ? (float) (fs * count / (last - first)) : 0.0f;
         };
-        for (float speed : { 1.0f, 0.5f })
+        for (float speed : { 0.0f, 20.0f })
         {
             cb::dsp::PitchSlot ps;
             const float fs = 48000.0f;
@@ -308,7 +308,7 @@ int main()
                 for (float v : blk) { y.push_back (v); if (b > 100) maxStep = std::max (maxStep, std::abs (v - prev)); prev = v; }
             }
             const float f = measure (y, (int) (1.5f * fs), fs);
-            std::cout << "Tune speed " << (int) (speed * 100) << ": 445 Hz in -> " << f << " Hz out (target 440), max step " << maxStep << std::endl;
+            std::cout << "Tune retune " << speed << " ms: 445 Hz in -> " << f << " Hz out (target 440), max step " << maxStep << std::endl;
             CHECK (std::abs (f - 440.0f) < 1.5f, "Tune not correcting to the nearest note");
             CHECK (maxStep < 0.12f, "Tune output has discontinuities");
         }
@@ -318,7 +318,7 @@ int main()
             std::vector<float> imp (2048, 0.0f);
             imp[0] = 1.0f;
             float* chs[1] = { imp.data() };
-            ps.process (chs, 1, 2048, false, 0xFFF, 1.0f, 0.0f);
+            ps.process (chs, 1, 2048, false, 0xFFF, 0.0f, 0.0f);
             int at = -1;
             for (int i = 0; i < 2048; ++i) if (std::abs (imp[(size_t) i]) > 0.5f) { at = i; break; }
             std::cout << "Tune off: impulse at " << at << " (reported latency " << ps.getLatencySamples() << ")" << std::endl;
@@ -436,7 +436,7 @@ int main()
             {
                 std::copy (take.begin() + (long) pos, take.begin() + (long) pos + 256, blk.begin());
                 float* chs[1] = { blk.data() };
-                ps.process (chs, 1, 256, true, mask, 1.0f, 0.0f, refMode, manual);
+                ps.process (chs, 1, 256, true, mask, 0.0f, 0.0f, refMode, manual);
                 if ((float) pos / fs > 3.0f && ps.getDetectedMidiNote() > 0.0f) shifts.push_back (std::abs (ps.getShiftSemitones()));
             }
             refOut = ps.getReferenceCents();
@@ -451,6 +451,47 @@ int main()
         CHECK (autoShift < 12.0f, "Tune REF auto: consistent singer is being shifted");
         CHECK (manShift < 12.0f, "Tune REF manual: +46 ct take is being shifted");
         CHECK (a440Shift > 30.0f, "Tune REF A440: sanity - should pull the take to A440");
+
+        // a take that is only ~13 ct sharp must stay on A440 even in AUTO (not become a new reference)
+        {
+            std::vector<float> take13;
+            float ph = 0.0f;
+            for (int m : melody)
+            {
+                const int len = (int) (0.40f * fs);
+                for (int i = 0; i < len; ++i)
+                {
+                    const float t = (float) i / fs;
+                    const float f0 = 440.0f * std::pow (2.0f, ((float) (m - 12) - 69.0f + 13.0f * 0.01f) / 12.0f);
+                    ph += 2.0f * juce::MathConstants<float>::pi * f0 / fs;
+                    if (ph > 6.2831853f) ph -= 6.2831853f;
+                    float v = 0.0f;
+                    for (int h = 1; h <= 5; ++h) v += 0.25f / (float) h * std::sin (ph * (float) h);
+                    take13.push_back (v * std::min (1.0f, std::min (t, 0.40f - t) / 0.015f));
+                }
+            }
+            cb::dsp::PitchSlot psA, psB;
+            psA.prepare (fs, 256); psB.prepare (fs, 256);
+            std::vector<float> shA, shB;
+            std::vector<float> blk (256);
+            const int mask13 = cb::tuneScaleMask (5, 1);
+            auto run13 = [&] (cb::dsp::PitchSlot& ps, int mode, std::vector<float>& sh)
+            {
+                for (size_t pos = 0; pos + 256 <= take13.size(); pos += 256)
+                {
+                    std::copy (take13.begin() + (long) pos, take13.begin() + (long) pos + 256, blk.begin());
+                    float* chs[1] = { blk.data() };
+                    ps.process (chs, 1, 256, true, mask13, 0.0f, 0.0f, mode, 0.0f);
+                    if ((float) pos / fs > 2.0f && ps.getDetectedMidiNote() > 0.0f) sh.push_back (std::abs (ps.getShiftSemitones()) * 100.0f);
+                }
+            };
+            run13 (psA, 0, shA); run13 (psB, 1, shB);
+            auto med = [] (std::vector<float> v) { if (v.empty()) return 99.0f; std::sort (v.begin(), v.end()); return v[v.size() / 2]; };
+            std::cout << "Tune REF on a +13 ct take: AUTO ref " << psB.getReferenceCents() << " ct (grid in use), median |shift| AUTO "
+                      << med (shB) << " ct, A440 " << med (shA) << " ct" << std::endl;
+            CHECK (std::abs (psB.getReferenceCents()) < 8.0f, "Tune REF auto absorbed a 13 ct singer offset");
+            CHECK (med (shA) > 8.0f && med (shB) > 8.0f, "Tune REF: 13 ct take was not pulled toward A440");
+        }
     }
 
     // 5f) SPACE low-cut: the reverb return is high-passed by the control
@@ -567,7 +608,7 @@ int main()
                                         + 0.15f * std::sin (2.0f * juce::MathConstants<float>::pi * 2.0f * inHz * t);
                     }
                     float* chs[1] = { blk.data() };
-                    slot.process (chs, 1, 256, true, 0xFFF, 1.0f, 0.0f);
+                    slot.process (chs, 1, 256, true, 0xFFF, 0.0f, 0.0f);
                     for (float v : blk) { y.push_back (v); if (b > 100) mstep = std::max (mstep, std::abs (v - pv)); pv = v; }
                 }
                 const float f = zc (y, (int) (1.5f * 48000.0f), 48000.0f);
@@ -820,7 +861,7 @@ int main()
                                   std::pair { cb::pid::width, 0.0f }, std::pair { cb::pid::ride, 0.0f }, std::pair { cb::pid::smoothRes, 0.0f },
                                   std::pair { cb::pid::sProtect, sprot ? 1.0f : 0.0f }, std::pair { cb::pid::spaceDuck, 0.0f } })
                 setParam (p, id, v);
-            setParam (p, cb::pid::tuneOn, 1.0f); setParam (p, cb::pid::tuneSpeed, 0.0f); // voicing detector on, ~no correction
+            setParam (p, cb::pid::tuneOn, 1.0f); setParam (p, cb::pid::tuneSpeed, 200.0f); // voicing detector on, almost no correction
             std::vector<float> out;
             for (size_t pos = 0; pos + 256 <= take.size(); pos += 256)
             {
@@ -882,8 +923,8 @@ int main()
         float meanOff = 0.0f;
         auto makeTake = [&] (bool withE, unsigned seed)
         {
-            // G minor line, each note randomly 0-35 ct off, 5.5 Hz vibrato, 60 ms slides,
-            // breathy gaps, the whole singer +30 ct sharp of A440
+            // G minor line, each note randomly +/-35 ct, 5.5 Hz vibrato, 60 ms slides,
+            // breathy gaps, the whole singer +46 ct sharp of A440 (clearly off concert pitch)
             juce::Random r ((juce::int64) seed);
             const int gm[] = { 67, 70, 72, 74, 72, 70, 67, 65, 67, 74, 75, 74, 72, 70, 69, 67 };
             std::vector<float> x;
@@ -893,7 +934,7 @@ int main()
             {
                 int note = gm[k];
                 if (withE && (k % 3 == 1)) note = 64; // E natural: not in G minor
-                const float target = (float) note + 0.30f + (r.nextFloat() * 2.0f - 1.0f) * 0.35f;
+                const float target = (float) note + 0.46f + (r.nextFloat() * 2.0f - 1.0f) * 0.35f;
                 const int len = (int) (0.65f * fs), gap = (int) (0.10f * fs);
                 for (int i = 0; i < len; ++i)
                 {
@@ -914,7 +955,7 @@ int main()
             return x;
         };
         // judge: pitch-track the OUTPUT and measure held-note distance from the
-        // true grid (G minor on the singer's +30 ct reference) - independent of the plugin's own grid
+        // true grid (G minor on the singer's +46 ct reference) - independent of the plugin's own grid
         std::vector<float> outMono;
         auto judge = [&] (float refCents)
         {
@@ -980,10 +1021,10 @@ int main()
         { outMono = take; std::cout << "SMART TUNE take: singer reference +" << trueRef << " ct; input held-note error vs true grid " << judge (trueRef) << " ct" << std::endl; }
 
         // hard snap, AUTO-FIX off vs on (two passes so it has time to settle)
-        VocalEraProcessor a; setup (a, 7, 1, 100.0f, 0.0f, 1.0f, 0.0f); play (a, take); play (a, take);
+        VocalEraProcessor a; setup (a, 7, 1, 0.0f, 0.0f, 1.0f, 0.0f); play (a, take); play (a, take);
         const auto sOff = show ("hard, AUTO-FIX off", a);
         std::cout << "  judged vs true grid: " << judge (trueRef) << " ct" << std::endl;
-        VocalEraProcessor b; setup (b, 7, 1, 100.0f, 0.0f, 1.0f, 1.0f); play (b, take); play (b, take);
+        VocalEraProcessor b; setup (b, 7, 1, 0.0f, 0.0f, 1.0f, 1.0f); play (b, take); play (b, take);
         const auto sOn = show ("hard, AUTO-FIX on ", b);
         CHECK (sOff.residualCents < 12.0f, "SMART TUNE: hard tune residual too high " << sOff.residualCents);
         CHECK (sOn.residualCents < sOff.residualCents + 6.0f, "AUTO-FIX made the tuning much worse");
@@ -1087,7 +1128,7 @@ int main()
             p.prepareToPlay (fs, 256);
             p.loadEra (2);
             for (auto [id, v] : { std::pair { cb::pid::echo, 0.0f }, std::pair { cb::pid::space, 0.0f }, std::pair { cb::pid::width, 0.0f },
-                                  std::pair { cb::pid::tuneOn, 1.0f }, std::pair { cb::pid::tuneSpeed, 100.0f }, std::pair { cb::pid::tuneHumanize, 0.0f },
+                                  std::pair { cb::pid::tuneOn, 1.0f }, std::pair { cb::pid::tuneSpeed, 0.0f }, std::pair { cb::pid::tuneHumanize, 0.0f },
                                   std::pair { cb::pid::tuneMidi, (float) mode }, std::pair { cb::pid::tuneScale, 7.0f } })
                 setParam (p, id, v);
             p.setTuneNoteMask (0xFFF);

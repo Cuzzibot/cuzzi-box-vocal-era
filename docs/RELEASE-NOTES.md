@@ -1,6 +1,7 @@
 # Release notes
 
 ## 0.1.0 (pre-release, private) - Nov 30, 2026
+- TUNE: retune speed is now milliseconds (0 = hard snap, 16 = pop, 80+ = natural) with NATURAL / POP / HARD styles. A440 is the default reference; AUTO no longer treats a singer who is simply ~13 cents off as a new concert pitch. Pitch detection is more octave-stable, with chromatic fallback, sibilant passthrough and light formant compensation.
 
 First complete build of Cuzzi Box Vocal Era. Not for public distribution yet (see LICENSE-NOTES.md).
 
