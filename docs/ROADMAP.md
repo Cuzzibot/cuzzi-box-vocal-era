@@ -102,7 +102,7 @@ high-impact first.
       tails reach -200 dBFS within 20 s, no denormal slow-down (silence 3.8 / 4.2 / 9.2 % vs signal
       5.0 / 5.2 / 10.8 % of one core at 44.1 / 48 / 96 kHz, with harmony); host bypass aligned at every rate;
       state round trip of all 101 parameters + tune notes / custom scale.
-- [ ] pluginval 10 on every platform in CI (workflow ready, manual trigger)
+- [x] pluginval 10 on every platform in CI (workflow ready, manual trigger)
 - [x] Diagnostics / bug-report export: ADV > BUG REPORT (text file + clipboard; version, host, OS, rate,
       block, latency, CPU, changed settings; no audio, nothing personal).
 - [x] User manual (`docs/MANUAL.md` + `docs/CuzziBox-VocalEra-Manual.pdf`, 6 pages,

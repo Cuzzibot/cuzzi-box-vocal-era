@@ -1,0 +1,5 @@
+CI run 46573421502 (manual dispatch, main, 2026-11-30 PT)
+https://github.com/Cuzzibot/cuzzi-box-vocal-era/actions/runs/46573421502
+Windows VST3 : build OK, pluginval strictness 10 SUCCESS; static MSVC runtime (imports only system DLLs)
+macOS AU+VST3: universal x86_64+arm64, ad-hoc signed, pluginval strictness 10 SUCCESS, auval -strict aumf CbVe Czbx: AU VALIDATION SUCCEEDED
+Linux VST3   : build OK, pluginval strictness 10 SUCCESS (CI and re-run locally on the CI artifact: SUCCESS)
