@@ -6,8 +6,9 @@
 
 namespace cb::dsp
 {
-// DRIVE: oversampled (8x, polyphase IIR, integer latency; 2x in the low-latency
-// TRACK mode, a little more aliasing at high drive) saturation with
+// DRIVE: oversampled (8x polyphase IIR in both MIX and TRACK - the IIR's
+// latency is only a few samples; worst alias at DRIVE 100 is -58 dB @48 kHz)
+// saturation with
 // three flavours:
 //   Tape    - symmetric soft compression with a pre/de-emphasis tilt
 //   Tube    - biased (asymmetric) curve for even harmonics
@@ -24,9 +25,9 @@ public:
             (size_t) numCh, 3, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
         oversampler->initProcessing ((size_t) maxBlock);
         oversamplerLow = std::make_unique<juce::dsp::Oversampling<float>> (
-            (size_t) numCh, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
+            (size_t) numCh, 3, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
         oversamplerLow->initProcessing ((size_t) maxBlock);
-        const float osRate = (float) sampleRate * 4.0f;
+        const float osRate = (float) sampleRate * 8.0f; // both modes: 8x polyphase IIR (low latency)
         driveSm.reset (osRate, 0.03);
         wetSm.reset (osRate, 0.03);
         compSm.reset (osRate, 0.03);

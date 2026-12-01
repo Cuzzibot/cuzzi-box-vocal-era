@@ -1215,6 +1215,93 @@ int main()
         CHECK (std::abs (p.getTapBpm() - 120.0f) < 0.5f, "TAP tempo wrong");
     }
 
+    // 5q) Aliasing sweep: hot sines through the whole chain (DRIVE 100, every
+    //     sat mode, MIX 4x and TRACK 2x oversampling); worst non-harmonic
+    //     spectral peak relative to the fundamental
+    {
+        for (double fsD : { 44100.0, 48000.0, 96000.0 })
+        {
+            const float fs = (float) fsD;
+            float worstAll = -200.0f;
+            juce::String worstAt;
+            for (int track : { 0, 1 })
+                for (int mode : { 0, 1, 2 })
+                    for (float f0 : { 3000.0f, 7000.0f, 11000.0f, 15000.0f })
+                    {
+                        VocalEraProcessor p;
+                        p.prepareToPlay (fsD, 512);
+                        p.loadEra (2);
+                        for (auto [id, v] : { std::pair { cb::pid::echo, 0.0f }, std::pair { cb::pid::space, 0.0f }, std::pair { cb::pid::width, 0.0f },
+                                              std::pair { cb::pid::drive, 100.0f }, std::pair { cb::pid::satMode, (float) mode }, std::pair { cb::pid::tuneOn, 0.0f },
+                                              std::pair { cb::pid::trackMode, (float) track }, std::pair { cb::pid::ride, 0.0f }, std::pair { cb::pid::tame, 0.0f },
+                                              std::pair { cb::pid::smoothRes, 0.0f }, std::pair { cb::pid::limitOn, 0.0f }, std::pair { cb::pid::output, -6.0f },
+                                              std::pair { cb::pid::easyClean, 50.0f }, std::pair { cb::pid::easyWarm, 50.0f }, std::pair { cb::pid::easyBig, 50.0f }, std::pair { cb::pid::easySpace, 50.0f } })
+                            setParam (p, id, v);
+                        p.prepareToPlay (fsD, 512);
+                        constexpr int order = 15, N = 1 << order;
+                        std::vector<float> out;
+                        const int blocks = (int) (fs * 1.5f) / 512 + N / 512 + 2;
+                        double ph = 0.0;
+                        for (int b = 0; b < blocks; ++b)
+                        {
+                            juce::AudioBuffer<float> buf (2, 512);
+                            for (int i = 0; i < 512; ++i) { const float v = 0.5f * (float) std::sin (ph); ph += 2.0 * juce::MathConstants<double>::pi * f0 / fsD; buf.setSample (0, i, v); buf.setSample (1, i, v); }
+                            juce::MidiBuffer m; p.processBlock (buf, m);
+                            for (int i = 0; i < 512; ++i) out.push_back (buf.getSample (0, i));
+                        }
+                        std::vector<float> fftData (2 * N, 0.0f);
+                        const size_t off = out.size() - (size_t) N;
+                        for (int i = 0; i < N; ++i)
+                        {
+                            const double w = 0.35875 - 0.48829 * std::cos (2 * juce::MathConstants<double>::pi * i / N) + 0.14128 * std::cos (4 * juce::MathConstants<double>::pi * i / N) - 0.01168 * std::cos (6 * juce::MathConstants<double>::pi * i / N);
+                            fftData[(size_t) i] = out[off + (size_t) i] * (float) w;
+                        }
+                        juce::dsp::FFT fft (order);
+                        fft.performFrequencyOnlyForwardTransform (fftData.data());
+                        const float binHz = fs / (float) N;
+                        auto bin = [&] (float hz) { return (int) std::lround (hz / binHz); };
+                        std::vector<char> harm ((size_t) N / 2, 0);
+                        for (int k = 1; k * f0 < fs * 0.5f; ++k)
+                            for (int d = -8; d <= 8; ++d) { const int bb = bin (k * f0) + d; if (bb > 0 && bb < N / 2) harm[(size_t) bb] = 1; }
+                        float fund = 0.0f; for (int d = -3; d <= 3; ++d) fund = std::max (fund, fftData[(size_t) (bin (f0) + d)]);
+                        float worst = 0.0f; int worstBin = 0;
+                        for (int bb = bin (40.0f); bb < bin (std::min (20000.0f, fs * 0.47f)); ++bb)
+                            if (! harm[(size_t) bb] && fftData[(size_t) bb] > worst) { worst = fftData[(size_t) bb]; worstBin = bb; }
+                        const float rel = 20.0f * std::log10 (worst / fund + 1e-12f);
+                        if (rel > -60.0f && fsD == 48000.0) std::cout << "  alias " << (track ? "TRACK " : "MIX ") << mode << " " << f0 << " Hz: " << rel << " dB at " << worstBin * binHz << " Hz" << std::endl;
+                        if (rel > worstAll) { worstAll = rel; worstAt = juce::String (track ? "TRACK " : "MIX ") + (mode == 0 ? "Tape" : mode == 1 ? "Tube" : "Console") + " " + juce::String (f0 / 1000.0f, 0) + " kHz -> alias at " + juce::String (worstBin * binHz, 0) + " Hz"; }
+                    }
+            std::cout << "ALIASING @" << fsD / 1000.0 << " kHz: worst non-harmonic peak " << worstAll << " dB re fundamental (" << worstAt << ")" << std::endl;
+            CHECK (worstAll < -50.0f, "Aliasing too high @" << fsD << ": " << worstAll << " dB");
+        }
+    }
+
+    // 5r) SMOOTH voicings: static gain reduction and timing per mode (+20 dB step)
+    {
+        const float fs = 48000.0f;
+        for (int mode : { 0, 1, 2 })
+        {
+            cb::dsp::Compressor c; c.prepare (fs);
+            std::vector<float> gr;
+            for (int b = 0; b < 400; ++b)
+            {
+                float l[128], r[128];
+                const float amp = (b >= 100 && b < 250) ? 0.5f : 0.05f;
+                for (int i = 0; i < 128; ++i) l[i] = r[i] = amp * std::sin (2.0f * juce::MathConstants<float>::pi * 220.0f * (float) (b * 128 + i) / fs);
+                float* ch[2] = { l, r };
+                c.process (ch, 2, 128, 0.6f, mode, -24.0f, 4.0f, 10.0f, 120.0f);
+                gr.push_back (c.takeMaxGrDb());
+            }
+            const float steady = gr[240];
+            int att = -1, rel = -1;
+            for (int b = 100; b < 250; ++b) if (att < 0 && gr[(size_t) b] > 0.63f * steady) att = b - 100;
+            for (int b = 250; b < 400; ++b) if (rel < 0 && gr[(size_t) b] < 0.37f * steady) rel = b - 250;
+            std::cout << "SMOOTH " << (mode == 0 ? "Opto" : mode == 1 ? "FET " : "Vox ") << ": GR at +20 dB step " << steady
+                      << " dB, attack ~" << att * 128.0f / fs * 1000.0f << " ms, release ~" << rel * 128.0f / fs * 1000.0f << " ms" << std::endl;
+            CHECK (steady > 2.0f && steady < 30.0f, "SMOOTH mode " << mode << " gain reduction implausible");
+        }
+    }
+
     // 6) CPU
     {
         VocalEraProcessor p;

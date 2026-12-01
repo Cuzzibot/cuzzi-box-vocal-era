@@ -58,7 +58,13 @@ high-impact first.
       in the loop, wow = sine + random drift; bounded at 95 % feedback (peak
       0.98). THROW key (momentary, host-synced, TAP tempo when no host tempo):
       thrown tail -20 dBFS, un-thrown phrase -62 dBFS; TAP 4x500 ms = 120 BPM
-- [ ] Compressor / Tame / Res voicings by ear
+- [x] Aliasing sweep (3/7/11/15 kHz at 0.5 FS, DRIVE 100, all sat modes,
+      MIX + TRACK, 44.1/48/96 kHz): TRACK was 2x oversampled -> alias -17 dB;
+      now 8x IIR in both modes (+2 smp TRACK latency, 238 smp = 4.96 ms):
+      worst -53.7 dB @44.1k, -57.9 @48k, -75.0 @96k (15 kHz full drive)
+- [x] Compressor voicings measured (+20 dB step, thresh -24, ratio 4):
+      Opto 5.5 dB GR / 21 ms / 149 ms, FET 4.9 dB / 8 ms / 120 ms, Vox
+      leveller 9.2 dB / 21 ms / 283 ms; TAME WIDE/NARROW (see de-esser)
 - [x] FINAL true-peak limiter (4x interpolated peak, 1.5 ms lookahead in MIX,
       zero-latency in TRACK), CEILING default -1 dBTP: +6 dB inter-sample-over
       test +2.8 dBTP -> -1.0 dBTP; bit-identical below the ceiling. MIX latency
