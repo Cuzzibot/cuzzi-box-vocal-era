@@ -1,4 +1,19 @@
-# Installer scaffolding (not run, not signed)
+# Installers
+
+## Double-click installers (shipped in the dist zips; no certificates)
+
+These install for everyday use. They are unsigned.
+
+| File | What it does |
+| --- | --- |
+| `macos/Install Cuzzi Box Vocal Era.command` | Copies AU, VST3 and the app into the per-user folders (no password), then runs `xattr -cr` on the copies. First open: right-click the file > Open. |
+| `macos/README.txt` | Three-line note shipped at the top of the macOS zip. |
+| `windows/Install Cuzzi Box Vocal Era.bat` | Copies the VST3 to `C:\Program Files\Common Files\VST3` (UAC). If elevation is declined, falls back to `%LOCALAPPDATA%\Programs\Common\VST3`. |
+| `windows/README.txt` | Short note shipped at the top of the Windows zip. |
+
+Repackage them into the existing CI artifacts; they do not need a new CI run.
+
+# Signed pkg / Setup scaffolding (not run, not signed)
 
 Nothing in this folder has been executed or published. These are starting points for the release step,
 which also needs code signing (Windows certificate, Apple Developer ID + notarisation) and the JUCE

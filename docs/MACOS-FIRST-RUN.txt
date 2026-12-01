@@ -1,13 +1,15 @@
 Cuzzi Box Vocal Era - macOS first run (unsigned / not notarised test build)
 
-1. Copy the plug-ins:
-   Cuzzi Box Vocal Era.component -> /Library/Audio/Plug-Ins/Components/  (or ~/Library/Audio/Plug-Ins/Components/)
-   Cuzzi Box Vocal Era.vst3      -> /Library/Audio/Plug-Ins/VST3/        (or ~/Library/Audio/Plug-Ins/VST3/)
-2. Remove the download quarantine flag once (Terminal):
-   xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/Components/Cuzzi Box Vocal Era.component"
-   xattr -dr com.apple.quarantine "/Library/Audio/Plug-Ins/VST3/Cuzzi Box Vocal Era.vst3"
-   (use ~/Library/... if you installed per user; for the Standalone app you can instead
-    right-click "Cuzzi Box Vocal Era.app" > Open the first time)
-3. Restart the DAW and rescan plug-ins. In Logic it appears under Audio Units > Cuzzi Box (MIDI-controlled effect,
-   so TUNE can receive MIDI notes).
-Binaries are universal (Apple silicon + Intel) and ad-hoc signed.
+Double-click "Install Cuzzi Box Vocal Era.command" in the unzipped folder.
+The first time, right-click the file and choose Open (macOS blocks unsigned files until you do).
+The installer copies the AU, VST3 and app for your user (no password) and clears the quarantine flag.
+
+It installs to:
+  ~/Library/Audio/Plug-Ins/Components/Cuzzi Box Vocal Era.component
+  ~/Library/Audio/Plug-Ins/VST3/Cuzzi Box Vocal Era.vst3
+  ~/Applications/Cuzzi Box Vocal Era.app
+
+Then restart the DAW and rescan plug-ins. In Logic it appears under Audio Units > Cuzzi Box
+(MIDI-controlled effect, so TUNE can receive MIDI notes).
+
+Binaries are universal (Apple silicon + Intel) and ad-hoc signed. No Developer ID / notarisation yet.
