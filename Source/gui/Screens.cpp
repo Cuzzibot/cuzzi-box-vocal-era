@@ -14,9 +14,9 @@ namespace
 {
     juce::String keyReadout (VocalEraProcessor& proc)
     {
-        static const char* shortScale[8] = { "MAJ", "MIN", "HMIN", "MAJ PENT", "MIN PENT", "DOR", "PHR", "CHROM" };
+        static const char* shortScale[9] = { "MAJ", "MIN", "HMIN", "MAJ PENT", "MIN PENT", "DOR", "PHR", "CHROM", "CUSTOM" };
         const int k = juce::roundToInt (proc.apvts.getRawParameterValue (pid::tuneKey)->load());
-        const int s = juce::jlimit (0, 7, juce::roundToInt (proc.apvts.getRawParameterValue (pid::tuneScale)->load()));
+        const int s = juce::jlimit (0, 8, juce::roundToInt (proc.apvts.getRawParameterValue (pid::tuneScale)->load()));
         return "KEY " + tuneKeyNames()[juce::jlimit (0, 11, k)] + " " + shortScale[s];
     }
 }
@@ -43,13 +43,13 @@ void TabbedGlass::paintHeader (juce::Graphics& g, int activeTab, VocalEraProcess
 
     g.setFont (ui (11.0f, false));
     g.setColour (col::phosphorDim.brighter (0.3f));
-    g.drawText (getEra (proc.getCurrentEra()).name, row.withTrimmedLeft (190.0f).withTrimmedRight (150.0f),
+    g.drawText (getEra (proc.getCurrentEra()).name, row.withTrimmedLeft (250.0f).withTrimmedRight (130.0f),
                 juce::Justification::centred, false);
 }
 
 bool TabbedGlass::handleTabClick (juce::Point<float> p)
 {
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
         if (tabHits[(size_t) i].expanded (2.0f).contains (p))
         {
             if (onTab) onTab (i);
@@ -363,13 +363,42 @@ void EqScreen::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheel
 MeterScreen::MeterScreen (VocalEraProcessor& p) : proc (p)
 {
     setOpaque (true);
+    mono.setClickingTogglesState (true);
+    mono.setTooltip ("MONO: listen to the output summed to mono (phone / club check). Not saved, does not affect the mix.");
+    mono.onClick = [this] { proc.setMonoCheck (mono.getToggleState()); };
+    lowCpu.setClickingTogglesState (true);
+    lowCpu.setTooltip ("LOW CPU: turns off HARMONY and the resonance tamer and lightens the reverb modulation. Same latency.");
+    lowAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, pid::lowCpu, lowCpu);
+    addAndMakeVisible (mono);
+    addAndMakeVisible (lowCpu);
     needle = (float) proc.getCurrentEra();
     startTimerHz (30);
+}
+
+MeterScreen::~MeterScreen() = default;
+
+void MeterScreen::resized()
+{
+    auto r = getLocalBounds().reduced (16, 6);
+    auto row = r.removeFromBottom (12 + 22).removeFromTop (18);
+    mono.setBounds (row.removeFromLeft (50));
+    row.removeFromLeft (6);
+    lowCpu.setBounds (row.removeFromLeft (66));
+}
+
+void MeterScreen::mouseDown (const juce::MouseEvent& e)
+{
+    if (handleTabClick (e.position)) return;
+    if (clipHit.contains (e.position)) { proc.meters.inClip.store (false); proc.meters.outClip.store (false); repaint(); }
 }
 
 void MeterScreen::timerCallback()
 {
     if (! isShowing()) return;
+    mono.setToggleState (proc.getMonoCheck(), juce::dontSendNotification);
+    cpu += (proc.meters.cpuLoad.load() - cpu) * 0.2f;
+    corr = proc.meters.correlation.load();
+    monoLoss = proc.meters.monoLossDb.load();
     auto decay = [] (float cur, float fresh, float fall) { return fresh > cur ? fresh : cur - fall; };
     auto& m = proc.meters;
     inDb = juce::jmax (-60.0f, decay (inDb, juce::Decibels::gainToDecibels (m.inPeak.exchange (0.0f), -60.0f), 1.5f));
@@ -439,12 +468,30 @@ void MeterScreen::paint (juce::Graphics& g)
     auto left = inner.removeFromLeft (inner.getWidth() * 0.5f - 6.0f);
     inner.removeFromLeft (12.0f);
     auto dbs = [] (float d) { return d <= -59.0f ? juce::String ("-inf") : juce::String (d, 1); };
-    bar (left.removeFromTop (rowH), "IN", (inDb + 60.0f) / 60.0f, dbs (inDb), col::phosphor);
-    bar (left.removeFromTop (rowH), "OUT", (outDb + 60.0f) / 60.0f, dbs (outDb), col::phosphor);
+    const bool ic = proc.meters.inClip.load(), oc = proc.meters.outClip.load();
+    clipHit = left.withHeight (rowH * 2.0f);
+    bar (left.removeFromTop (rowH), "IN", (inDb + 60.0f) / 60.0f, ic ? juce::String ("CLIP") : dbs (inDb), col::phosphor);
+    bar (left.removeFromTop (rowH), "OUT", (outDb + 60.0f) / 60.0f, oc ? juce::String ("CLIP") : dbs (outDb), col::phosphor);
     bar (left.removeFromTop (rowH), "RIDE", 0.5f + rideDb / 24.0f, (rideDb >= 0 ? "+" : "") + juce::String (rideDb, 1), col::cyan);
     bar (inner.removeFromTop (rowH), "GR", grDb / 24.0f, juce::String (grDb, 1), col::amber);
     bar (inner.removeFromTop (rowH), "TAME", dsDb / 18.0f, juce::String (dsDb, 1), col::amber);
     bar (inner.removeFromTop (rowH), "RES", resDb / 12.0f, juce::String (resDb, 1), col::amber);
+
+    // MONO / LOW CPU row: correlation, mono-sum level change, CPU
+    {
+        auto row = getLocalBounds().toFloat().reduced (16.0f, 6.0f).removeFromBottom (34.0f).removeFromTop (18.0f);
+        const float cr = proc.meters.correlation.load(), ml = proc.meters.monoLossDb.load();
+        const float cl = cpu > 0.0f ? cpu : proc.meters.cpuLoad.load();
+        row.removeFromLeft (128.0f);
+        g.setFont (ui (10.5f));
+        const bool phaseRisk = cr < 0.3f || ml < -3.0f;
+        g.setColour (phaseRisk ? col::amber : col::phosphor.withAlpha (0.8f));
+        g.drawText ("CORR " + juce::String (cr, 2) + "   MONO " + (ml >= 0.0f ? "+" : "") + juce::String (ml, 1) + " dB"
+                        + (phaseRisk ? "  CHECK WIDTH" : "  MONO SAFE"),
+                    row.removeFromLeft (190.0f), juce::Justification::centredLeft, false);
+        g.setColour (cl > 0.5f ? col::amber : col::phosphor.withAlpha (0.8f));
+        g.drawText ("CPU " + juce::String (cl * 100.0f, 1) + " %", row, juce::Justification::centredRight, false);
+    }
 
     g.setFont (ui (10.5f, false));
     g.setColour (col::phosphor.withAlpha (0.65f));
@@ -567,5 +614,176 @@ void ScreenToast::paint (juce::Graphics& g)
     g.drawRoundedRectangle (box, 4.0f, 1.2f);
     g.setColour (col::amber.withAlpha (a));
     g.drawText (message, box, juce::Justification::centred, false);
+}
+} // namespace cb::ui
+
+//==============================================================================
+namespace cb::ui
+{
+using namespace skin;
+
+PresetScreen::PresetScreen (VocalEraProcessor& p) : proc (p)
+{
+    setOpaque (true);
+    for (auto* l : { &catList, &presetList })
+    {
+        l->setColour (juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
+        l->setColour (juce::ListBox::outlineColourId, col::phosphorDim.withAlpha (0.5f));
+        l->setOutlineThickness (1);
+        l->setRowHeight (14);
+        l->getVerticalScrollBar().setColour (juce::ScrollBar::thumbColourId, col::phosphorDim);
+        l->getVerticalScrollBar().setColour (juce::ScrollBar::trackColourId, juce::Colours::transparentBlack);
+        l->getVerticalScrollBar().setAutoHide (true);
+        addAndMakeVisible (*l);
+    }
+    catList.setModel (&catModel);
+    presetList.setModel (this);
+    loadB.setTooltip ("Load the selected preset (or double-click it)");
+    saveB.setTooltip ("Save the current sound as your own preset (pick a name and a category)");
+    delB.setTooltip ("Delete the selected user preset (factory presets can't be deleted)");
+    folderB.setTooltip ("Show your presets folder");
+    loadB.onClick = [this] { loadSelected(); };
+    saveB.onClick = [this] { save(); };
+    delB.onClick = [this]
+    {
+        const int r = presetList.getSelectedRow();
+        if (r < 0 || r >= (int) shown.size()) return;
+        const auto& e = proc.getPresets().entries()[(size_t) shown[(size_t) r]];
+        if (e.factory) { if (onToast) onToast ("FACTORY PRESETS STAY"); return; }
+        const auto name = e.name;
+        auto opts = juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::QuestionIcon).withTitle ("Delete preset")
+                        .withMessage ("Delete \"" + name + "\"?").withButton ("Delete", 1).withButton ("Cancel", 0).withAssociatedComponent (this);
+        juce::AlertWindow::showAsync (opts, [safe = juce::Component::SafePointer<PresetScreen> (this), idx = shown[(size_t) r], name] (int res)
+        {
+            if (res != 1 || safe == nullptr) return;
+            safe->proc.getPresets().deleteUser (idx);
+            safe->refresh();
+            if (safe->onToast) safe->onToast ("DELETED  " + name.toUpperCase());
+        });
+    };
+    folderB.onClick = [] { auto d = cb::PresetManager::userFolder(); d.createDirectory(); d.startAsProcess(); };
+    for (auto* b : { &loadB, &saveB, &delB, &folderB }) addAndMakeVisible (*b);
+    refresh();
+}
+
+PresetScreen::~PresetScreen() { presetList.setModel (nullptr); catList.setModel (nullptr); }
+
+void PresetScreen::visibilityChanged()
+{
+    if (isVisible()) { proc.getPresets().rescan(); refresh(); startTimerHz (6); }
+    else stopTimer();
+}
+
+void PresetScreen::timerCallback() { repaint (getLocalBounds().removeFromBottom (24)); }
+
+void PresetScreen::refresh()
+{
+    auto& pm = proc.getPresets();
+    cats = pm.categories();
+    int c = cats.indexOf (pm.currentCategory());
+    if (c < 0) c = juce::jmax (0, catList.getSelectedRow());
+    catList.updateContent();
+    catList.selectRow (c, true, true);
+    selectCategory (c);
+}
+
+void PresetScreen::selectCategory (int row)
+{
+    shown.clear();
+    const auto& es = proc.getPresets().entries();
+    const auto cat = cats[row];
+    for (int i = 0; i < (int) es.size(); ++i)
+        if (es[(size_t) i].category == cat) shown.push_back (i);
+    presetList.updateContent();
+    presetList.deselectAllRows();
+    for (int r = 0; r < (int) shown.size(); ++r)
+        if (shown[(size_t) r] == proc.getPresets().currentIndex()) presetList.selectRow (r, true, true);
+    presetList.repaint();
+}
+
+void PresetScreen::loadSelected()
+{
+    const int r = presetList.getSelectedRow();
+    if (r < 0 || r >= (int) shown.size()) return;
+    proc.getPresets().load (shown[(size_t) r]);
+    proc.triggerUiSound (cb::dsp::UiSounds::Clunk);
+    if (onToast) onToast ("PRESET:  " + proc.getPresets().currentName().toUpperCase());
+    presetList.repaint();
+}
+
+void PresetScreen::listBoxItemDoubleClicked (int row, const juce::MouseEvent&)
+{
+    presetList.selectRow (row);
+    loadSelected();
+}
+
+void PresetScreen::save()
+{
+    auto* w = new juce::AlertWindow ("Save preset", "Name your sound. Presets are plain files in Documents/Cuzzi Box/Vocal Era Presets.",
+                                     juce::MessageBoxIconType::NoIcon, this);
+    auto cur = proc.getPresets().currentName();
+    w->addTextEditor ("name", cur.isNotEmpty() ? cur + " (mine)" : juce::String ("My Vocal"), "Name");
+    w->addTextEditor ("cat", "User", "Category");
+    w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe = juce::Component::SafePointer<PresetScreen> (this), w] (int res)
+    {
+        if (res == 1 && safe != nullptr)
+        {
+            const auto r = safe->proc.getPresets().saveUser (w->getTextEditorContents ("name"), w->getTextEditorContents ("cat"));
+            safe->refresh();
+            if (safe->onToast) safe->onToast (r.wasOk() ? "SAVED  " + safe->proc.getPresets().currentName().toUpperCase() : r.getErrorMessage().toUpperCase());
+        }
+    }), true);
+}
+
+void PresetScreen::CatModel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected)
+{
+    if (selected) { g.setColour (col::phosphor.withAlpha (0.2f)); g.fillRect (0, 0, w, h); }
+    g.setFont (ui (10.5f));
+    g.setColour (selected ? col::phosphor : col::phosphor.withAlpha (0.65f));
+    g.drawText (o.cats[row].toUpperCase(), 6, 0, w - 8, h, juce::Justification::centredLeft, true);
+}
+
+void PresetScreen::paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected)
+{
+    if (row < 0 || row >= (int) shown.size()) return;
+    const auto& e = proc.getPresets().entries()[(size_t) shown[(size_t) row]];
+    const bool isCurrent = shown[(size_t) row] == proc.getPresets().currentIndex();
+    if (selected) { g.setColour (col::phosphor.withAlpha (0.2f)); g.fillRect (0, 0, w, h); }
+    g.setFont (ui (10.5f));
+    g.setColour (isCurrent ? col::amber : (selected ? col::phosphor : col::phosphor.withAlpha (0.75f)));
+    g.drawText (e.name.toUpperCase(), 6, 0, w - 50, h, juce::Justification::centredLeft, true);
+    g.setColour (col::phosphorDim);
+    g.drawText (e.factory ? "FACTORY" : "USER", w - 50, 0, 46, h, juce::Justification::centredRight, false);
+}
+
+void PresetScreen::resized()
+{
+    auto r = getLocalBounds().reduced (12, 8);
+    r.removeFromTop (22);
+    auto bottom = r.removeFromBottom (18);
+    r.removeFromBottom (4);
+    catList.setBounds (r.removeFromLeft (120));
+    r.removeFromLeft (6);
+    presetList.setBounds (r);
+    for (auto* b : { &folderB, &delB, &saveB, &loadB })
+    {
+        b->setBounds (bottom.removeFromRight (b == &delB || b == &folderB ? 56 : 46));
+        bottom.removeFromRight (4);
+    }
+}
+
+void PresetScreen::paint (juce::Graphics& g)
+{
+    drawGlass (g, getLocalBounds().toFloat());
+    paintHeader (g, 4, proc);
+    auto& pm = proc.getPresets();
+    auto bottom = getLocalBounds().toFloat().reduced (12.0f, 8.0f).removeFromBottom (18.0f);
+    g.setFont (ui (11.0f));
+    g.setColour (col::amber);
+    const auto name = pm.currentName().isNotEmpty() ? pm.currentName().toUpperCase() : juce::String ("CUSTOM");
+    g.drawText (name + (pm.isModified() ? " *" : "") + "   " + juce::String (pm.getActiveSlot() == 0 ? "A" : "B"),
+                bottom.withTrimmedRight (230.0f), juce::Justification::centredLeft, true);
 }
 } // namespace cb::ui

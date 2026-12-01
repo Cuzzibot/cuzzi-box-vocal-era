@@ -59,6 +59,7 @@ set(CUZZI_SOURCES
     Source/Parameters.cpp
     Source/Eras.cpp
     Source/Presets.cpp
+    Source/PresetManager.cpp
     Source/VocalChain.cpp
     Source/gui/CuzziLookAndFeel.cpp
     Source/gui/AdvancedPanel.cpp

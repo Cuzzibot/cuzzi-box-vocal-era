@@ -190,6 +190,13 @@ public:
     void process (float* const* ch, int numCh, int n, float amount01, float depthDb, float speed01, float sharp01) noexcept
     {
         const bool active = amount01 > 0.0005f;
+        if (! active)
+        {
+            // off and fully released: nothing to do (saves the 2 x kBands filters per sample)
+            bool idle = true;
+            for (int b = 0; b < kBands; ++b) idle = idle && appliedCut[(size_t) b] <= 0.0f;
+            if (idle) return;
+        }
         // speed -> detector times (fast = snappier, more "hunting")
         const float attSec = lerp (0.025f, 0.002f, speed01);
         const float relSec = lerp (0.30f, 0.04f, speed01);

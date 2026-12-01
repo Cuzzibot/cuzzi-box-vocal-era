@@ -27,6 +27,8 @@ public:
     // small gain-reduction bars next to the title (e.g. the return ducking);
     // read() returns dB <= 0 since the last call (peak-held by the processor)
     void addMeter (const juce::String& label, std::function<float()> read);
+    // section bypass switch(es) in the bottom-left corner
+    void addBypass (juce::AudioProcessorValueTreeState&, const char* paramId, const juce::String& label);
     void visibilityChanged() override;
 
 private:
@@ -47,6 +49,8 @@ private:
     std::vector<std::unique_ptr<Item>> items;
     std::vector<Meter> meters;
     juce::TextButton close { "BACK" };
+    std::vector<std::unique_ptr<juce::ToggleButton>> bypasses;
+    std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>> bypassAtts;
 };
 
 //==============================================================================

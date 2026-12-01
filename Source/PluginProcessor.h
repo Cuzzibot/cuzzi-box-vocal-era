@@ -6,6 +6,7 @@
 #include "dsp/KeyDetector.h"
 #include "dsp/VocalAnalyzer.h"
 #include "dsp/SmartTune.h"
+#include "PresetManager.h"
 
 class VocalEraProcessor : public juce::AudioProcessor, private juce::Timer
 {
@@ -107,6 +108,15 @@ public:
     juce::String tuneFixSummary() const;
     juce::String autoFixStatus() const;        // indicator text, empty when idle
 
+    // MONO check: sums the output to mono for listening (not saved, not automatable)
+    void setMonoCheck (bool on) noexcept { monoCheck.store (on); }
+    bool getMonoCheck() const noexcept { return monoCheck.load(); }
+
+    // preset browser, A/B, undo/redo (message thread)
+    cb::PresetManager& getPresets() noexcept { return *presets; }
+    void restoreExtraState (const juce::ValueTree&);   // era, tune notes, custom scale from a snapshot
+    juce::String diagnosticsReport() const;            // plain-text bug-report bundle
+
     // Starter presets (message thread)
     void loadStarterPreset (int index);
     int getCurrentPreset() const noexcept { return currentPreset.load(); }
@@ -134,7 +144,10 @@ public:
                            deessGrDb { 0.0f }, resCutDb { 0.0f }, rideDb { 0.0f }, pitchIn { -1.0f }, pitchOut { -1.0f }, bpm { 120.0f }, echoMs { 375.0f },
                            tuneRefCents { 0.0f }, tuneAutoRefCents { 0.0f }, tuneAutoRefConf { 0.0f },
                            echoDuckDb { 0.0f }, spaceDuckDb { 0.0f }, // return ducking (<= 0 dB, GUI decays)
-                           deessUiDb { 0.0f }, compUiDb { 0.0f }, limGrDb { 0.0f };     // detail-screen copies (>= 0 dB)
+                           deessUiDb { 0.0f }, compUiDb { 0.0f }, limGrDb { 0.0f },     // detail-screen copies (>= 0 dB)
+                           cpuLoad { 0.0f }, cpuPeak { 0.0f },      // share of the real-time budget (0..1+), smoothed / held
+                           correlation { 1.0f }, monoLossDb { 0.0f }; // output L/R correlation, level change when summed to mono
+        std::atomic<bool> inClip { false }, outClip { false };       // latched until the GUI clears them
         std::atomic<bool> hostHasTempo { false }, hostPlaying { false };
     } meters;
 
@@ -178,6 +191,11 @@ private:
     int preAnalyzeMask = 0xFFF;
     std::atomic<int> currentPreset { -1 };
     std::atomic<bool> guideOn { false };
+    std::atomic<bool> monoCheck { false };
+    std::unique_ptr<cb::PresetManager> presets;
+    double sLL = 0.0, sRR = 0.0, sLR = 0.0, sM = 0.0; // correlation accumulators (audio thread)
+    int corrCount = 0;
+    void measureOutput (float* const* ch, int nc, int n) noexcept;
     cb::dsp::Biquad sibHp;
     float sibE = 0.0f, allE = 0.0f, rmsE = 0.0f, peakHold = 0.0f;
     void updateInputStats (const float* x, int n) noexcept;
@@ -201,7 +219,7 @@ private:
             *dblDelay, *dblDetune, *widthMode, *widthLowCut,
             *ride, *rideTarget, *rideSpeed, *toneTilt,
             *tuneOn, *tuneSpeed, *tuneHumanize, *tuneRefMode, *tuneRefCents,
-            *trackMode, *tuneAutoFix, *tuneMidi, *echoThrow, *harmony, *harmMode, *limitOn, *limitCeiling, *duckRelease, *deessAuto, *deessSens, *deessMode, *deessListen, *sProtect, *easyClean, *easyWarm, *easyBig, *easySpace, *easyTune;
+            *trackMode, *tuneAutoFix, *tuneMidi, *echoThrow, *harmony, *harmMode, *lowCpu, *byp[8], *limitOn, *limitCeiling, *duckRelease, *deessAuto, *deessSens, *deessMode, *deessListen, *sProtect, *easyClean, *easyWarm, *easyBig, *easySpace, *easyTune;
     } raw {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalEraProcessor)

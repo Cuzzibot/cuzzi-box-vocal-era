@@ -220,6 +220,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         std::make_unique<APB> (id (pid::echoThrow), "Echo Throw", false),
         std::make_unique<APF> (id (pid::harmony), "Harmony", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pctAttr()),
         std::make_unique<APC> (id (pid::harmMode), "Harmony Voices", juce::StringArray { "+3rd", "+5th", "+3rd & +5th", "Oct Up", "Oct Down" }, 0),
+        std::make_unique<APB> (id (pid::bypMic), "Bypass Mic", false),
+        std::make_unique<APB> (id (pid::bypTame), "Bypass Tame", false),
+        std::make_unique<APB> (id (pid::bypSmooth), "Bypass Smooth", false),
+        std::make_unique<APB> (id (pid::bypDrive), "Bypass Drive", false),
+        std::make_unique<APB> (id (pid::bypTone), "Bypass Tone", false),
+        std::make_unique<APB> (id (pid::bypEcho), "Bypass Echo", false),
+        std::make_unique<APB> (id (pid::bypSpace), "Bypass Space", false),
+        std::make_unique<APB> (id (pid::bypWidth), "Bypass Width", false),
+        std::make_unique<APB> (id (pid::lowCpu), "Low CPU", false),
         std::make_unique<APB> (id (pid::limitOn), "Limiter", true),
         std::make_unique<APF> (id (pid::limitCeiling), "Limiter Ceiling", juce::NormalisableRange<float> (-12.0f, 0.0f, 0.1f), -1.0f, withUnit ("dBTP")));
 

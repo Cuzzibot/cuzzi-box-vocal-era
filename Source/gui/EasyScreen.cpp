@@ -63,8 +63,8 @@ EasyScreen::EasyScreen (VocalEraProcessor& p) : proc (p)
         attachments.push_back (std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, macros()[i].id, b));
         b.setDoubleClickReturnValue (true, i < 4 ? 50.0 : 0.0);
     }
-    prev.setTooltip ("Previous starter preset");
-    next.setTooltip ("Next starter preset");
+    prev.setTooltip ("Previous preset (factory, then yours)");
+    next.setTooltip ("Next preset (factory, then yours). All presets: PRESETS tab");
     prev.onClick = [this] { stepPreset (-1); };
     next.onClick = [this] { stepPreset (1); };
     magic.setTooltip ("Play or sing ~8 seconds, then it sets level, de-ess, low cut, tone, dynamics, "
@@ -87,11 +87,8 @@ EasyScreen::~EasyScreen() = default;
 void EasyScreen::stepPreset (int delta)
 {
     if (onTick) onTick();
-    const int n = getNumStarterPresets();
-    int cur = proc.getCurrentPreset();
-    cur = cur < 0 ? (delta > 0 ? 0 : n - 1) : (cur + delta + n) % n;
-    proc.loadStarterPreset (cur);
-    if (onToast) onToast ("PRESET:  " + juce::String (getStarterPreset (cur).name).toUpperCase());
+    proc.getPresets().step (delta);
+    if (onToast) onToast ("PRESET:  " + proc.getPresets().currentName().toUpperCase());
     repaint();
 }
 
@@ -162,13 +159,14 @@ void EasyScreen::paint (juce::Graphics& g)
 
     // preset name between the arrows
     auto pr = juce::Rectangle<float> ((float) prev.getRight() + 4.0f, (float) prev.getY(), (float) (next.getX() - prev.getRight()) - 8.0f, (float) prev.getHeight());
-    const int cur = proc.getCurrentPreset();
+    auto& pm = proc.getPresets();
+    const bool has = pm.currentIndex() >= 0;
     g.setColour (col::amber);
     g.setFont (ui (12.5f));
-    g.drawText (cur >= 0 ? juce::String (getStarterPreset (cur).name).toUpperCase() : juce::String ("CUSTOM"), pr.removeFromTop (13.0f), juce::Justification::centred, false);
+    g.drawText (has ? pm.currentName().toUpperCase() + (pm.isModified() ? " *" : "") : juce::String ("CUSTOM"), pr.removeFromTop (13.0f), juce::Justification::centred, false);
     g.setColour (col::phosphorDim.brighter (0.4f));
     g.setFont (ui (8.5f, false));
-    g.drawText (cur >= 0 ? juce::String (getStarterPreset (cur).category).toUpperCase() : juce::String ("YOUR SETTINGS"), pr, juce::Justification::centred, false);
+    g.drawText (has ? pm.currentCategory().toUpperCase() : juce::String ("YOUR SETTINGS"), pr, juce::Justification::centred, false);
 
     // macro labels
     for (size_t i = 0; i < bars.size(); ++i)

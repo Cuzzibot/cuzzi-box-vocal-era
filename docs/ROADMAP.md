@@ -77,13 +77,24 @@ high-impact first.
   spectral centroid 846-1022 Hz vs lead 912 Hz (formants stay put; a resampling shifter would move it by the interval).
   Octave down is the weak case (only 10% energy on the odd 110 Hz harmonics, so it reads as thickening). Below ~125 Hz no harmony.
 
-## Milestone 4: workflow
-- [ ] Preset browser: factory per era, user save/load, categories, next/prev
-- [ ] A/B compare, undo/redo history
-- [ ] Resizable window, high-DPI
-- [ ] Input/output meters with clip indicator (meter screen exists; add clip)
-- [ ] Per-section bypass; global MIX (exists)
-- [ ] Mono-compatibility check, CPU meter, low-CPU mode
+## Milestone 4: workflow - shipped
+- [x] Preset browser: PRESETS tab (categories + list, LOAD / SAVE / DELETE / FOLDER), 10 factory presets in
+      8 categories plus user presets as plain files in Documents/Cuzzi Box/Vocal Era Presets/<category>/*.cbvpreset;
+      the EASY < > arrows step through factory then user presets; "*" marks an edited preset.
+- [x] A/B compare (A, B, COPY in the nameplate) and undo/redo (UNDO / REDO, Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z or Ctrl+Y).
+      Only the user's own gestures are recorded (64 steps); host automation never fills the history.
+      Test: 2 edits + an automation move = 2 steps; undo/undo/redo exact; A/B slots keep their settings.
+- [x] Resizable window, high-DPI: 70-200 % with fixed aspect, size saved with the session; panel art is
+      re-rendered at the physical pixel scale (screenshot at 140 %).
+- [x] Input/output clip lamps next to INPUT / OUTPUT (latched, click to clear) + CLIP on the METER screen.
+- [x] Per-section bypass (MIC, TAME, SMOOTH, DRIVE, TONE, ECHO, SPACE, WIDTH; automatable): BYPASS switch on each
+      detail screen, OFF tag on the knob. 20 ms crossfade, DRIVE's dry copy delayed to match its oversampling.
+      Test: everything bypassed nulls against the input delayed by the reported 850 samples (-300 dB);
+      worst step while switching 1.09x the steady-state step (no click).
+- [x] METER screen: MONO (listen in mono), correlation + mono-sum level ("MONO SAFE" / "CHECK WIDTH"),
+      CPU meter (share of the real-time budget), LOW CPU (no harmony / resonance tamer, control-rate reverb
+      modulation; same latency). Test: LOW CPU 17 % less time on Ike Sound + harmony; resonance tamer now skips
+      itself entirely when off (a CPU win for every preset).
 
 ## Milestone 5: stability + release prep
 - [ ] Tests at 44.1/48/96 kHz and varied buffer sizes, state/automation/

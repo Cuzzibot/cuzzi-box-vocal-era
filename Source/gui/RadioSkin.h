@@ -33,7 +33,7 @@ juce::Image renderPanel (float scale);
 // last (paintOverChildren) for the reflections.
 void drawGlass (juce::Graphics&, juce::Rectangle<float>);
 void drawGlassOverlay (juce::Graphics&, juce::Rectangle<float>);
-void drawScreenTabs (juce::Graphics&, juce::Rectangle<float> area, int active, std::array<juce::Rectangle<float>, 4>& hitAreas);
+void drawScreenTabs (juce::Graphics&, juce::Rectangle<float> area, int active, std::array<juce::Rectangle<float>, 5>& hitAreas);
 
 // Label pill above a big knob (light enamel plate, dark text)
 void drawPill (juce::Graphics&, juce::Rectangle<float>, const juce::String&, bool lit);

@@ -112,6 +112,16 @@ namespace cb::pid
     inline constexpr const char* echoThrow    = "echoThrow";    // momentary dub throw
     inline constexpr const char* harmony      = "harmony";      // backing harmony level
     inline constexpr const char* harmMode     = "harmMode";
+    // per-section bypass (MIC TAME SMOOTH DRIVE TONE ECHO SPACE WIDTH) + low-CPU mode
+    inline constexpr const char* bypMic    = "bypMic";
+    inline constexpr const char* bypTame   = "bypTame";
+    inline constexpr const char* bypSmooth = "bypSmooth";
+    inline constexpr const char* bypDrive  = "bypDrive";
+    inline constexpr const char* bypTone   = "bypTone";
+    inline constexpr const char* bypEcho   = "bypEcho";
+    inline constexpr const char* bypSpace  = "bypSpace";
+    inline constexpr const char* bypWidth  = "bypWidth";
+    inline constexpr const char* lowCpu    = "lowCpu";
     inline constexpr const char* limitOn      = "limitOn";      // FINAL true-peak limiter
     inline constexpr const char* limitCeiling = "limitCeiling"; // dBTP  // SMART TUNE: bounded self-adjusting assist
 }

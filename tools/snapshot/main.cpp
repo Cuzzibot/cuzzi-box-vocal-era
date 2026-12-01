@@ -173,6 +173,48 @@ int main (int argc, char** argv)
     ok &= write (*editor, "vocal-era-gui-advanced.png", 1.0f);
     editor->setAdvancedVisible (false);
 
+    // ---- workflow (item 4): presets, A/B + undo keys, clip lamps, section bypass, MONO / CPU, resizing
+    {
+        auto& pm = proc.getPresets();
+        proc.loadStarterPreset (1);
+        pm.saveUser ("Snapshot Demo Lead", "My Vocals");    // temporary user preset (deleted below)
+        pm.rescan();
+        for (int i = 0; i < (int) pm.entries().size(); ++i)
+            if (pm.entries()[(size_t) i].name == "80s Soul") pm.load (i);
+        if (auto* prm = proc.apvts.getParameter (cb::pid::drive)) prm->setValueNotifyingHost (prm->convertTo0to1 (55.0f)); // modified *
+        editor->showDialScreen (VocalEraEditor::kPresets, false);
+        settle (100);
+        ok &= write (*editor, "vocal-era-gui-presets.png", 1.0f);
+
+        for (auto* id : { cb::pid::bypDrive, cb::pid::bypSmooth })
+            if (auto* prm = proc.apvts.getParameter (id)) prm->setValueNotifyingHost (1.0f);
+        editor->showDialScreen (VocalEraEditor::secSmooth, false);
+        settle (10);
+        ok &= write (*editor, "vocal-era-gui-bypass.png", 1.0f);
+
+        proc.meters.inClip.store (true);
+        proc.meters.cpuLoad.store (0.058f);
+        proc.meters.correlation.store (0.86f);
+        proc.meters.monoLossDb.store (-0.7f);
+        editor->showDialScreen (VocalEraEditor::kMeter, false);
+        settle (20);
+        proc.meters.inClip.store (true);
+        settle (3);
+        ok &= write (*editor, "vocal-era-gui-meter.png", 1.0f);
+
+        for (auto* id : { cb::pid::bypDrive, cb::pid::bypSmooth })
+            if (auto* prm = proc.apvts.getParameter (id)) prm->setValueNotifyingHost (0.0f);
+        proc.meters.inClip.store (false);
+        editor->setUiScale (1.4f);
+        editor->showDialScreen (VocalEraEditor::kEasy, false);
+        settle (30);
+        ok &= write (*editor, "vocal-era-gui-resized-140.png", 1.0f);
+        editor->setUiScale (1.0f);
+        settle (5);
+        cb::PresetManager::userFolder().getChildFile ("My Vocals").deleteRecursively();
+        pm.rescan();
+    }
+
     proc.loadEra (0);
     editor->getEqScreen().select (-1);
     settle (30);

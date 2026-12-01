@@ -28,7 +28,11 @@ VocalEraProcessor::VocalEraProcessor()
     raw.deessFreq = get (pid::deessFreq); raw.deessRange = get (pid::deessRange);
     raw.deessAuto = get (pid::deessAuto); raw.deessSens = get (pid::deessSens); raw.deessMode = get (pid::deessMode);
     raw.deessListen = get (pid::deessListen); raw.sProtect = get (pid::sProtect);
-    raw.tuneAutoFix = get (pid::tuneAutoFix); raw.tuneMidi = get (pid::tuneMidi); raw.echoThrow = get (pid::echoThrow); raw.harmony = get (pid::harmony); raw.harmMode = get (pid::harmMode);
+    raw.tuneAutoFix = get (pid::tuneAutoFix); raw.tuneMidi = get (pid::tuneMidi); raw.echoThrow = get (pid::echoThrow); raw.harmony = get (pid::harmony); raw.harmMode = get (pid::harmMode); raw.lowCpu = get (pid::lowCpu);
+    {
+        const char* ids[8] = { pid::bypMic, pid::bypTame, pid::bypSmooth, pid::bypDrive, pid::bypTone, pid::bypEcho, pid::bypSpace, pid::bypWidth };
+        for (int i = 0; i < 8; ++i) raw.byp[i] = get (ids[i]);
+    }
     raw.limitOn = get (pid::limitOn); raw.limitCeiling = get (pid::limitCeiling);
     raw.resDepth = get (pid::resDepth); raw.resSpeed = get (pid::resSpeed); raw.resSharp = get (pid::resSharp);
     raw.compMode = get (pid::compMode); raw.compThresh = get (pid::compThresh); raw.compRatio = get (pid::compRatio);
@@ -72,12 +76,14 @@ VocalEraProcessor::VocalEraProcessor()
     // open on the 90s R&B era so the first sound is a finished chain
     applyEra (apvts, currentEra.load());
     apvts.state.setProperty ("era", currentEra.load(), nullptr);
-    startTimerHz (20); // SMART TUNE monitor (message thread)
+    presets = std::make_unique<cb::PresetManager> (*this);
+    startTimerHz (20); // SMART TUNE monitor + undo history (message thread)
 }
 
 VocalEraProcessor::~VocalEraProcessor()
 {
     stopTimer();
+    presets.reset();
 }
 
 bool VocalEraProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -226,6 +232,8 @@ void VocalEraProcessor::updateParams() noexcept
     p.limitOn = getP (raw.limitOn) > 0.5f;
     p.harmony = getP (raw.harmony) * 0.01f;
     p.harmMode = juce::roundToInt (getP (raw.harmMode));
+    p.lowCpu = getP (raw.lowCpu) > 0.5f;
+    for (int i = 0; i < 8; ++i) p.secBypass[(size_t) i] = getP (raw.byp[i]) > 0.5f;
     p.limitCeilingDb = getP (raw.limitCeiling);
     applyEasyMacros (p);
     // SMART TUNE assist: bounded nudges on top of the user's TUNE settings
@@ -282,6 +290,7 @@ void VocalEraProcessor::applyEasyMacros (cb::ChainParams& p) const noexcept
 void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    const auto t0 = juce::Time::getHighResolutionTicks();
     const int numIn = getTotalNumInputChannels();
     const int numOut = getTotalNumOutputChannels();
     for (int c = numIn; c < numOut; ++c)
@@ -320,6 +329,10 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         analyzer.push (buffer.getArrayOfReadPointers(), nc, total);
     updateInputStats (buffer.getReadPointer (0), total);
     auto* const* ch = buffer.getArrayOfWritePointers();
+    // input clip: the signal arriving at the plug-in hit full scale
+    for (int c = 0; c < nc && ! meters.inClip.load (std::memory_order_relaxed); ++c)
+        if (juce::FloatVectorOperations::findMaximum (ch[c], total) >= 0.999f || juce::FloatVectorOperations::findMinimum (ch[c], total) <= -0.999f)
+            meters.inClip.store (true);
 
     ChainMeters m;
     const int maxBlock = chain.getMaxBlockSize();
@@ -331,6 +344,7 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     }
 
     applyTrackModeSwitch (ch, nc, total);
+    measureOutput (ch, nc, total);
 
     // UI sounds: only while the transport is stopped (never on a playing/recording mix)
     if (uiSoundsEnabled.load() && ! meters.hostPlaying.load())
@@ -357,6 +371,43 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     auto holdMin = [] (std::atomic<float>& a, float v) { if (v < a.load()) a.store (v); };
     holdMin (meters.echoDuckDb, m.echoDuckDb);
     holdMin (meters.spaceDuckDb, m.spaceDuckDb);
+
+    // CPU: time spent vs the block's real-time budget
+    const double sr = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
+    const double used = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - t0);
+    const float load = (float) (used / ((double) juce::jmax (1, total) / sr));
+    const float k = std::exp (-(float) total / (float) (0.5 * sr));
+    meters.cpuLoad.store (k * meters.cpuLoad.load (std::memory_order_relaxed) + (1.0f - k) * load, std::memory_order_relaxed);
+    hold (meters.cpuPeak, load);
+}
+
+// Output analysis + MONO check: correlation and the level change of a mono sum
+// (over ~300 ms), output clip latch, then (when MONO is on) L = R = (L + R) / 2.
+void VocalEraProcessor::measureOutput (float* const* ch, int nc, int n) noexcept
+{
+    for (int c = 0; c < nc && ! meters.outClip.load (std::memory_order_relaxed); ++c)
+        if (juce::FloatVectorOperations::findMaximum (ch[c], n) >= 0.999f || juce::FloatVectorOperations::findMinimum (ch[c], n) <= -0.999f)
+            meters.outClip.store (true);
+    if (nc < 2) return;
+    for (int i = 0; i < n; ++i)
+    {
+        const double l = ch[0][i], r = ch[1][i];
+        sLL += l * l; sRR += r * r; sLR += l * r; sM += 0.25 * (l + r) * (l + r);
+    }
+    corrCount += n;
+    const double sr = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
+    if (corrCount >= (int) (0.3 * sr))
+    {
+        const double e = 0.5 * (sLL + sRR);
+        if (e > 1.0e-8 * corrCount)
+        {
+            meters.correlation.store ((float) (sLR / std::sqrt (sLL * sRR + 1.0e-30)));
+            meters.monoLossDb.store ((float) (10.0 * std::log10 ((sM + 1.0e-30) / e)));
+        }
+        sLL = sRR = sLR = sM = 0.0; corrCount = 0;
+    }
+    if (monoCheck.load (std::memory_order_relaxed))
+        for (int i = 0; i < n; ++i) { const float m = 0.5f * (ch[0][i] + ch[1][i]); ch[0][i] = ch[1][i] = m; }
 }
 
 // Live input stats for GUIDE: peak (held ~2 s), RMS and sibilance ratio
@@ -470,6 +521,7 @@ void VocalEraProcessor::setStateInformation (const void* data, int sizeInBytes)
             currentPreset.store ((int) tree.getProperty ("preset", -1));
             if (tree.hasProperty ("guide")) guideOn.store ((bool) tree.getProperty ("guide"));
             if (tree.hasProperty ("tapBpm")) tapBpm.store (juce::jlimit (40.0f, 240.0f, (float) tree.getProperty ("tapBpm")));
+            if (presets != nullptr) presets->noteStateRestored();
         }
 }
 
@@ -674,7 +726,16 @@ void VocalEraProcessor::cycleKeyCandidate()
 
 //==============================================================================
 // SMART TUNE / AUTO-FIX
-void VocalEraProcessor::timerCallback() { smartTuneTick(); }
+void VocalEraProcessor::timerCallback() { smartTuneTick(); presets->tick(); }
+
+void VocalEraProcessor::restoreExtraState (const juce::ValueTree& t)
+{
+    if (t.hasProperty ("era")) currentEra.store (juce::jlimit (0, getNumEras() - 1, (int) t.getProperty ("era")));
+    apvts.state.setProperty ("era", currentEra.load(), nullptr);
+    for (auto* id : { "tuneNotes", "customNotes" })
+        if (t.hasProperty (id)) apvts.state.setProperty (id, t.getProperty (id), nullptr);
+    tuneMaskAtomic.store (getTuneNoteMask());
+}
 
 void VocalEraProcessor::setParamValue (const char* id, float value)
 {
@@ -834,4 +895,39 @@ void VocalEraProcessor::tapTempo (double nowMs)
         tapBpm.store (bpm);
         apvts.state.setProperty ("tapBpm", bpm, nullptr);
     }
+}
+
+// Diagnostics / bug-report text (no audio, no personal data): build, host,
+// audio setup, latency, load and every parameter that differs from default.
+juce::String VocalEraProcessor::diagnosticsReport() const
+{
+    juce::String s;
+    auto line = [&s] (const juce::String& k, const juce::String& v) { s << k.paddedRight (' ', 18) << v << "\n"; };
+    s << "Cuzzi Box Vocal Era - diagnostics\n=================================\n";
+    line ("Version", CUZZI_VERSION_STRING);
+    line ("Built", juce::String (__DATE__) + " " + __TIME__);
+    line ("JUCE", juce::SystemStats::getJUCEVersion());
+    line ("Format", juce::AudioProcessor::getWrapperTypeDescription (wrapperType));
+    line ("Host", juce::PluginHostType().getHostDescription());
+    line ("OS", juce::SystemStats::getOperatingSystemName() + (juce::SystemStats::isOperatingSystem64Bit() ? " (64-bit)" : ""));
+    line ("CPU", juce::SystemStats::getCpuModel() + ", " + juce::String (juce::SystemStats::getNumCpus()) + " cores");
+    line ("Sample rate", juce::String (getSampleRate(), 0) + " Hz");
+    line ("Block size", juce::String (getBlockSize()));
+    line ("Channels", juce::String (getTotalNumInputChannels()) + " in / " + juce::String (getTotalNumOutputChannels()) + " out");
+    const double sr = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
+    line ("Latency", juce::String (getLatencySamples()) + " samples (" + juce::String (1000.0 * getLatencySamples() / sr, 2) + " ms)"
+                     + "  MIX " + juce::String (chain.getLatencySamples (false)) + " / TRACK " + juce::String (chain.getLatencySamples (true)));
+    line ("Mode", juce::String (chain.isTrackMode() ? "TRACK" : "MIX") + (getP (raw.lowCpu) > 0.5f ? ", LOW CPU" : "")
+                  + (monoCheck.load() ? ", MONO check on" : ""));
+    line ("CPU load", juce::String (meters.cpuLoad.load() * 100.0f, 1) + " % of real time (peak " + juce::String (meters.cpuPeak.load() * 100.0f, 1) + " %)");
+    line ("Clip", juce::String ("in ") + (meters.inClip.load() ? "YES" : "no") + ", out " + (meters.outClip.load() ? "YES" : "no"));
+    line ("Era / preset", getEra (currentEra.load()).name + juce::String (" / ") + (presets != nullptr ? presets->currentName() : juce::String()));
+    line ("Tune notes", "0x" + juce::String::toHexString (getTuneNoteMask()));
+    line ("Smart Tune", autoFixStatus().isEmpty() ? juce::String ("idle") : autoFixStatus());
+    s << "\nParameters changed from default:\n";
+    for (auto* p : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
+            if (std::abs (rp->getValue() - rp->getDefaultValue()) > 1.0e-5f)
+                s << "  " << rp->getParameterID().paddedRight (' ', 16) << rp->getCurrentValueAsText() << "\n";
+    return s;
 }

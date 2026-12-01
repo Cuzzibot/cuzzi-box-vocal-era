@@ -90,6 +90,8 @@ public:
         lfo = 0.0f;
     }
 
+    void setLowCpu (bool on) noexcept { lowCpu = on; }
+
     void process (const float* const* in, int numCh, int n, const float* key, float* const* out,
                   float amount01, int type, float decaySec, float preDelayMs, float damp01, float duck01,
                   float lowCut = 120.0f, float duckReleaseMs = 250.0f) noexcept
@@ -185,12 +187,15 @@ private:
         x = allpass (diff[3], diffLen[3], x, 0.62f);
 
         std::array<float, 8> s {};
+        modTick = (modTick + 1) & 31;
         for (int k = 0; k < 8; ++k)
         {
             // every line: slow modulated read (breaks up ringing modes) + allpass diffuser (density)
             lfoPh[(size_t) k] += lfoInc[(size_t) k];
             if (lfoPh[(size_t) k] > 2.0f * kPi) lfoPh[(size_t) k] -= 2.0f * kPi;
-            const float mod = modDepth * (1.0f + std::sin (lfoPh[(size_t) k]));
+            // LOW CPU: the (slow) modulation is refreshed every 32 samples instead of every sample
+            if (! lowCpu || modTick == 0) modHold[(size_t) k] = modDepth * (1.0f + std::sin (lfoPh[(size_t) k]));
+            const float mod = modHold[(size_t) k];
             float v = fdn[(size_t) k].read ((float) lens[(size_t) k] + mod);
             v = allpass (loopAp[(size_t) k], apLen[(size_t) k], v, 0.45f);
             damp[(size_t) k] = v + dampK * (damp[(size_t) k] - v); // one-pole low-pass in the loop
@@ -245,6 +250,9 @@ private:
     std::array<float, 8> lfoInc {}, lfoPh {};
     DelayLine erLine;
     float modDepth = 15.0f;
+    bool lowCpu = false;
+    int modTick = 0;
+    std::array<float, 8> modHold {};
     int lastType = 0;
     std::array<DelayLine, 2> springLoop;
     std::array<int, 2> springLen {};

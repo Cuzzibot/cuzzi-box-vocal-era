@@ -55,7 +55,18 @@ void MacroKnob::resized()
 void MacroKnob::paint (juce::Graphics& g)
 {
     auto lb = labelBounds();
-    if (style == Style::Big) skin::drawPill (g, lb, label, detailOpen);
+    if (style == Style::Big)
+    {
+        skin::drawPill (g, lb, label, detailOpen);
+        if (bypassed)
+        {
+            g.setColour (juce::Colours::black.withAlpha (0.45f));
+            g.fillRoundedRectangle (lb, lb.getHeight() * 0.5f);
+            g.setFont (skin::ui (9.0f));
+            g.setColour (juce::Colour (0xffff5a3c));
+            g.drawText ("OFF", lb.withTrimmedRight (8.0f), juce::Justification::centredRight, false);
+        }
+    }
     else
     {
         if (detailOpen)
@@ -65,6 +76,22 @@ void MacroKnob::paint (juce::Graphics& g)
         }
         skin::drawEngravedText (g, label, lb, 12.5f, false);
     }
+}
+
+void ClipLamp::paint (juce::Graphics& g)
+{
+    auto r = getLocalBounds().toFloat().reduced (1.0f);
+    if (lit)
+    {
+        g.setColour (juce::Colour (0xffff2a1a).withAlpha (0.35f));
+        g.fillEllipse (r);
+    }
+    auto d = r.reduced (1.5f);
+    g.setColour (lit ? juce::Colour (0xffff3b26) : juce::Colour (0xff3a0d0a));
+    g.fillEllipse (d);
+    g.setColour (juce::Colours::black.withAlpha (0.6f));
+    g.drawEllipse (d, 0.8f);
+    if (lit) { g.setColour (juce::Colours::white.withAlpha (0.5f)); g.fillEllipse (d.reduced (d.getWidth() * 0.3f).translated (-0.8f, -0.8f)); }
 }
 
 void MacroKnob::mouseUp (const juce::MouseEvent& e)
@@ -121,7 +148,7 @@ void JewelButton::paintButton (juce::Graphics& g, bool, bool)
 
 //==============================================================================
 VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
-    : AudioProcessorEditor (p), proc (p), eqScreen (p), easyScreen (p), guideStrip (p), meterScreen (p), tuneScreen (p), advanced (p.apvts)
+    : AudioProcessorEditor (p), proc (p), eqScreen (p), easyScreen (p), guideStrip (p), meterScreen (p), tuneScreen (p), presetScreen (p), advanced (p.apvts)
 {
     setLookAndFeel (&lnf);
     setWantsKeyboardFocus (true);
@@ -134,8 +161,12 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
         if (t == 0) { homeScreen = kEasy; showDialScreen (kEasy); }
         else if (t == 1) { homeScreen = kEq; showDialScreen (kEq); }
         else if (t == 2) { homeScreen = kMeter; showDialScreen (kMeter); }
+        else if (t == 4) showDialScreen (kPresets);
         else setAdvancedVisible (true);
     };
+    presetScreen.onTab = tabs;
+    presetScreen.onToast = [this] (const juce::String& t) { toast (t); };
+    addChildComponent (presetScreen);
     eqScreen.onTab = tabs;
     meterScreen.onTab = tabs;
     easyScreen.onTab = tabs;
@@ -177,6 +208,16 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
     addDetail ("WIDTH", Items { { widthMode, "MODE" }, { dblDetune, "DETUNE" }, { dblDelay, "DELAY" }, { widthLowCut, "TONE (LOW CUT)" } });
     addDetail ("RIDE", Items { { ride, "AMOUNT" }, { rideTarget, "TARGET" }, { rideSpeed, "SPEED" } },
                "VOCAL RIDER: RIDES LEVEL BEFORE THE MIC STAGE");
+
+    // section bypass switches (bottom-left of each detail screen)
+    details[secMic]->addBypass (proc.apvts, bypMic, "BYPASS");
+    details[secDrive]->addBypass (proc.apvts, bypDrive, "BYPASS");
+    details[secSmooth]->addBypass (proc.apvts, bypSmooth, "BYPASS");
+    details[secSmooth]->addBypass (proc.apvts, bypTame, "TAME OFF");
+    details[secTone]->addBypass (proc.apvts, bypTone, "BYPASS");
+    details[secEcho]->addBypass (proc.apvts, bypEcho, "BYPASS");
+    details[secSpace]->addBypass (proc.apvts, bypSpace, "BYPASS");
+    details[secWidth]->addBypass (proc.apvts, bypWidth, "BYPASS");
 
     // big knobs: MIC DRIVE SMOOTH | TONE ECHO SPACE
     const std::tuple<const char*, const char*, int> bigs[] = {
@@ -336,9 +377,39 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
         if (! proc.isFirstRunDone()) showFirstRunGuide (true);
     };
 
+    // A/B compare + undo/redo in the nameplate
+    abA.setTooltip ("A/B: settings slot A. Switch to compare two versions of your sound.");
+    abB.setTooltip ("A/B: settings slot B (starts as a copy of A).");
+    abCopy.setTooltip ("COPY: copy the current slot into the other one");
+    undoKey.setTooltip ("UNDO (Ctrl/Cmd+Z): step back through your changes");
+    redoKey.setTooltip ("REDO (Ctrl/Cmd+Shift+Z)");
+    abA.onClick = [this] { proc.triggerUiSound (UiSound::Tick); proc.getPresets().selectSlot (0); toast ("SLOT A"); refreshWorkflowKeys(); };
+    abB.onClick = [this] { proc.triggerUiSound (UiSound::Tick); proc.getPresets().selectSlot (1); toast ("SLOT B"); refreshWorkflowKeys(); };
+    abCopy.onClick = [this]
+    {
+        proc.triggerUiSound (UiSound::Tick);
+        proc.getPresets().copyToOtherSlot();
+        toast (proc.getPresets().getActiveSlot() == 0 ? "COPIED A TO B" : "COPIED B TO A");
+    };
+    undoKey.onClick = [this] { proc.triggerUiSound (UiSound::Tick); proc.getPresets().undo(); toast ("UNDO"); refreshWorkflowKeys(); };
+    redoKey.onClick = [this] { proc.triggerUiSound (UiSound::Tick); proc.getPresets().redo(); toast ("REDO"); refreshWorkflowKeys(); };
+    for (auto* b : { &abA, &abB, &abCopy, &undoKey, &redoKey }) addAndMakeVisible (*b);
+
+    for (auto* c : { &inClip, &outClip })
+    {
+        c->setTooltip ("CLIP: lights when the signal hit full scale (0 dBFS). Click to clear.");
+        c->onClear = [this] { proc.meters.inClip.store (false); proc.meters.outClip.store (false); refreshWorkflowKeys(); };
+        addAndMakeVisible (*c);
+    }
+
     lastMic = juce::roundToInt (proc.apvts.getRawParameterValue (pid::mic)->load());
     lastEra = proc.getCurrentEra();
-    setSize (kWidth, kHeight);
+    // resizable (fixed aspect); the size is kept with the session
+    setResizable (true, true);
+    setResizeLimits (juce::roundToInt (kWidth * 0.7f), juce::roundToInt (kHeight * 0.7f), kWidth * 2, kHeight * 2);
+    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) kWidth / (double) kHeight);
+    const float savedScale = (float) proc.apvts.state.getProperty ("uiScale", 1.0f);
+    setSize (juce::roundToInt (kWidth * juce::jlimit (0.7f, 2.0f, savedScale)), juce::roundToInt (kHeight * juce::jlimit (0.7f, 2.0f, savedScale)));
     timerCallback();
     startTimerHz (15);
 
@@ -365,6 +436,7 @@ juce::Component* VocalEraEditor::screenComponent (int screen)
     if (screen == kEasy) return &easyScreen;
     if (screen == kMeter) return &meterScreen;
     if (screen == kTuneScreen) return &tuneScreen;
+    if (screen == kPresets) return &presetScreen;
     if (screen >= 0 && screen < (int) details.size()) return details[(size_t) screen].get();
     return nullptr;
 }
@@ -410,6 +482,14 @@ void VocalEraEditor::startAutoKey()
 
 bool VocalEraEditor::keyPressed (const juce::KeyPress& key)
 {
+    const auto mods = key.getModifiers();
+    if (mods.isCommandDown() && (key.getKeyCode() == 'Z' || key.getKeyCode() == 'z'))
+    {
+        if (mods.isShiftDown()) proc.getPresets().redo(); else proc.getPresets().undo();
+        refreshWorkflowKeys();
+        return true;
+    }
+    if (mods.isCommandDown() && (key.getKeyCode() == 'Y' || key.getKeyCode() == 'y')) { proc.getPresets().redo(); refreshWorkflowKeys(); return true; }
     if (key == juce::KeyPress::escapeKey)
     {
         if (advanced.isVisible()) { setAdvancedVisible (false); return true; }
@@ -470,11 +550,55 @@ void VocalEraEditor::timerCallback()
     if (m != lastMic) { toast ("MIC:  " + micNames()[m].toUpperCase()); lastMic = m; }
 
     powerLamp.setToggleState (proc.apvts.getRawParameterValue (pid::bypass)->load() < 0.5f, juce::dontSendNotification);
+    refreshWorkflowKeys();
+}
+
+void VocalEraEditor::refreshWorkflowKeys()
+{
+    auto& pm = proc.getPresets();
+    abA.setToggleState (pm.getActiveSlot() == 0, juce::dontSendNotification);
+    abB.setToggleState (pm.getActiveSlot() == 1, juce::dontSendNotification);
+    undoKey.setEnabled (pm.canUndo());
+    redoKey.setEnabled (pm.canRedo());
+    undoKey.setAlpha (pm.canUndo() ? 1.0f : 0.4f);
+    redoKey.setAlpha (pm.canRedo() ? 1.0f : 0.4f);
+    inClip.setLit (proc.meters.inClip.load());
+    outClip.setLit (proc.meters.outClip.load());
+    // big knobs + WIDTH show their section bypass
+    const char* bigByp[6] = { pid::bypMic, pid::bypDrive, pid::bypSmooth, pid::bypTone, pid::bypEcho, pid::bypSpace };
+    for (size_t i = 0; i < bigKnobs.size() && i < 6; ++i)
+        bigKnobs[i]->setBypassed (proc.apvts.getRawParameterValue (bigByp[i])->load() > 0.5f);
+    if (deckKnobs.size() > 2) deckKnobs[2]->setBypassed (proc.apvts.getRawParameterValue (pid::bypWidth)->load() > 0.5f);
+}
+
+void VocalEraEditor::setUiScale (float s)
+{
+    s = juce::jlimit (0.7f, 2.0f, s);
+    setSize (juce::roundToInt (kWidth * s), juce::roundToInt (kHeight * s));
 }
 
 void VocalEraEditor::resized()
 {
+    // lay out in design units (1000 x 460), then scale every child
+    const float s = (float) getWidth() / (float) kWidth;
+    if (std::abs (s - 1.0f) > 0.001f || proc.apvts.state.hasProperty ("uiScale"))
+        proc.apvts.state.setProperty ("uiScale", s, nullptr);
     const auto gl = L::glass().toNearestInt();
+    presetScreen.setBounds (gl);
+    {
+        const auto np = L::nameplate();
+        const int y = (int) np.getCentreY() - 9;
+        int x = (int) np.getX() + 8;
+        abA.setBounds (x, y, 22, 18); x += 25;
+        abB.setBounds (x, y, 22, 18); x += 25;
+        abCopy.setBounds (x, y, 40, 18);
+        x = (int) np.getRight() - 8 - 40;
+        redoKey.setBounds (x, y, 40, 18); x -= 43;
+        undoKey.setBounds (x, y, 40, 18);
+        const auto in = L::deckLabel (0), out = L::deckLabel (4);
+        inClip.setBounds ((int) in.getCentreX() + 22, (int) in.getY() + 3, 10, 10);
+        outClip.setBounds ((int) out.getCentreX() + 28, (int) out.getY() + 3, 10, 10);
+    }
     eqScreen.setBounds (gl);
     meterScreen.setBounds (gl);
     tuneScreen.setBounds (gl);
@@ -514,9 +638,10 @@ void VocalEraEditor::resized()
     powerLamp.setBounds (juce::Rectangle<int> (24, 24).withCentre (L::lampCentre().toInt()));
     soundButton.setBounds (juce::Rectangle<int> (29, 29).withCentre (L::speakerCentre().toInt()));
     trackKey.setBounds (L::trackKey().toNearestInt());
-    advanced.setBounds (getLocalBounds().reduced (14));
+    advanced.setBounds (juce::Rectangle<int> (kWidth, kHeight).reduced (14));
     advanced.onClose = [this] { proc.triggerUiSound (UiSound::Tick); setAdvancedVisible (false); };
-    background = {};
+    for (auto* c : getChildren())
+        if (c != &tooltips) c->setTransform (juce::AffineTransform::scale (s));
 }
 
 void VocalEraEditor::renderBackground()
@@ -528,7 +653,7 @@ void VocalEraEditor::paint (juce::Graphics& g)
 {
     g.fillAll (juce::Colour (0xff060607));
     const float sc = juce::jlimit (1.0f, 3.0f, std::ceil (g.getInternalContext().getPhysicalPixelScaleFactor() * 2.0f) / 2.0f);
-    const float want = juce::jmax (1.5f, sc);
+    const float want = juce::jlimit (1.5f, 4.0f, std::ceil (sc * (float) getWidth() / (float) kWidth * 2.0f) / 2.0f);
     if (! background.isValid() || std::abs (want - backgroundScale) > 0.01f)
     {
         backgroundScale = want;

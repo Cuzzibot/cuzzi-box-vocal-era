@@ -22,6 +22,7 @@ void VocalChain::prepare (double sampleRate, int maxBlockSize, int numChannels)
     width.prepare (sr);
     limiter.prepare (sr);
     harm.prepare (sr, pitch.getLatencySamples (false));
+    for (auto& b : byp) b.prepare (sr, maxBlock, numCh);
     harmBuf.setSize (2, maxBlock, false, true, false);
     harmIn.assign ((size_t) maxBlock, 0.0f);
     limiter.setLowLatency (trackMode);
@@ -64,6 +65,7 @@ void VocalChain::reset()
 {
     pitch.reset(); rider.reset(); mic.reset(); deesser.reset(); res.reset(); comp.reset(); sat.reset();
     tone.reset(); duckKey.reset(); echo.reset(); space.reset(); width.reset(); limiter.reset(); harm.reset();
+    for (auto& b : byp) b.reset();
     for (auto& d : dryLine) d.reset();
     preTune.reset();
     dryBuf.clear(); fxIn.clear(); echoBuf.clear();
@@ -126,7 +128,7 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
     }
 
     // HARMONY voices from the pre-TUNE vocal (aligned with TUNE's MIX output)
-    const bool harmActive = p.harmony > 0.0005f && ! trackMode;
+    const bool harmActive = p.harmony > 0.0005f && ! trackMode && ! p.lowCpu;
     if (harmActive)
     {
         for (int i = 0; i < n; ++i) { float m = 0.0f; for (int c = 0; c < nc; ++c) m += ch[c][i]; harmIn[(size_t) i] = m / (float) nc; }
@@ -174,31 +176,43 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
     rider.process (ch, nc, n, p.ride, p.rideTarget, p.rideSpeed);
     meters.rideDb = rider.getGainDb();
 
+    using S = ChainParams;
+    auto section = [&] (int s, auto&& fn, int delay = 0)
+    {
+        if (! byp[(size_t) s].begin (ch, nc, n, p.secBypass[(size_t) s], delay)) fn();
+        byp[(size_t) s].end (ch, nc, n);
+    };
+    space.setLowCpu (p.lowCpu);
+
     // 3) mic character
-    mic.process (ch, nc, n, p.mic, p.micProx, p.micColor);
+    section (S::sMic, [&] { mic.process (ch, nc, n, p.mic, p.micProx, p.micColor); });
 
     // 4) Tame (de-esser)
     {
         dsp::DeEsser::Settings ds;
         ds.amount01 = p.tame; ds.freqHz = p.deessFreq; ds.rangeDb = p.deessRange; ds.sens01 = p.deessSens;
         ds.autoFreq = p.deessAuto; ds.narrow = p.deessNarrow; ds.listen = p.deessListen;
-        deesser.process (ch, nc, n, ds, sibKey.data(), pitch.isPeriodicNow(), sibEvent.data());
+        section (S::sTame, [&] { deesser.process (ch, nc, n, ds, sibKey.data(), pitch.isPeriodicNow(), sibEvent.data()); });
+        if (p.secBypass[S::sTame]) std::fill (sibEvent.begin(), sibEvent.begin() + n, 0.0f);
     }
 
     // 5) Smooth Res (dynamic resonance tamer)
-    res.process (ch, nc, n, p.smoothRes, p.resDepth, p.resSpeed, p.resSharp);
+    // 6) Smooth (compressor); SMOOTH bypass covers Smooth Res too
+    section (S::sSmooth, [&]
+    {
+        res.process (ch, nc, n, p.lowCpu ? 0.0f : p.smoothRes, p.resDepth, p.resSpeed, p.resSharp);
+        comp.process (ch, nc, n, p.smooth, p.compMode, p.compThresh, p.compRatio, p.compAttack, p.compRelease);
+    });
 
-    // 6) Smooth (compressor)
-    comp.process (ch, nc, n, p.smooth, p.compMode, p.compThresh, p.compRatio, p.compAttack, p.compRelease);
-
-    // 7) Drive (oversampled saturation)
+    // 7) Drive (oversampled saturation; the bypass copy is delayed to match)
+    section (S::sDrive, [&]
     {
         juce::dsp::AudioBlock<float> block (ch, (size_t) nc, (size_t) n);
         sat.process (block, p.drive, p.satMode, p.satMaxDrive, p.satBias);
-    }
+    }, sat.getLatencySamples());
 
     // 8) Tone + 4-band EQ
-    tone.process (ch, nc, n, p.tone);
+    section (S::sTone, [&] { tone.process (ch, nc, n, p.tone); });
 
     // 9/10) Echo then Space, both fed from the processed vocal, both ducked by it
     for (int c = 0; c < nc; ++c)
@@ -215,22 +229,30 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
             for (int i = 0; i < n; ++i) f[i] *= 1.0f - 0.9f * sibEvent[(size_t) i];
         }
 
-    echo.process (fxIn.getArrayOfReadPointers(), nc, n, key.data(), echoBuf.getArrayOfWritePointers(),
-                  p.echo, p.echoMs, p.echoFeedback, p.echoLowCut, p.echoHighCut, p.echoWow, p.echoDuck, p.duckReleaseMs, p.echoThrow);
+    // ECHO + SPACE add their returns into ch; the bypass crossfades ch back to the
+    // signal before the return was added
+    const bool echoSkip = byp[S::sEcho].begin (ch, nc, n, p.secBypass[S::sEcho]);
+    if (! echoSkip)
+        echo.process (fxIn.getArrayOfReadPointers(), nc, n, key.data(), echoBuf.getArrayOfWritePointers(),
+                      p.echo, p.echoMs, p.echoFeedback, p.echoLowCut, p.echoHighCut, p.echoWow, p.echoDuck, p.duckReleaseMs, p.echoThrow);
     meters.echoDuckDb = std::min (meters.echoDuckDb, echo.takeDuckDb());
 
     for (int c = 0; c < nc; ++c)
     {
-        fxIn.addFrom (c, 0, echoBuf, c, 0, n, 0.5f); // the reverb hears some echo too
+        if (! p.secBypass[S::sEcho]) fxIn.addFrom (c, 0, echoBuf, c, 0, n, 0.5f); // the reverb hears some echo too
         juce::FloatVectorOperations::add (ch[c], echoBuf.getReadPointer (c), n);
     }
+    byp[S::sEcho].end (ch, nc, n);
 
-    space.process (fxIn.getArrayOfReadPointers(), nc, n, key.data(), ch,
-                   p.space, p.spaceType, p.spaceDecay, p.spacePreDelay, p.spaceDamp, p.spaceDuck, p.spaceLowCut, p.duckReleaseMs);
+    section (S::sSpace, [&]
+    {
+        space.process (fxIn.getArrayOfReadPointers(), nc, n, key.data(), ch,
+                       p.space, p.spaceType, p.spaceDecay, p.spacePreDelay, p.spaceDamp, p.spaceDuck, p.spaceLowCut, p.duckReleaseMs);
+    });
     meters.spaceDuckDb = std::min (meters.spaceDuckDb, space.takeDuckDb());
 
     // 11) Width (doubler + widener)
-    width.process (ch, nc, n, p.width, p.widthMode, p.dblDelay, p.dblDetune, p.widthLowCut);
+    section (S::sWidth, [&] { width.process (ch, nc, n, p.width, p.widthMode, p.dblDelay, p.dblDetune, p.widthLowCut); });
 
     // 12) Mix, Output, Bypass crossfade
     mixSm.setTargetValue (p.mix);

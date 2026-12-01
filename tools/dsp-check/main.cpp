@@ -1406,6 +1406,160 @@ int main()
         }
     }
 
+    // 5t) SECTION BYPASS: all sections out = the input, delayed by the reported latency;
+    //     switching is click-free
+    {
+        const double fs = 48000.0;
+        VocalEraProcessor p;
+        p.prepareToPlay (fs, 256);
+        p.loadEra (2);
+        for (auto* id : { cb::pid::bypMic, cb::pid::bypTame, cb::pid::bypSmooth, cb::pid::bypDrive, cb::pid::bypTone,
+                          cb::pid::bypEcho, cb::pid::bypSpace, cb::pid::bypWidth })
+            setParam (p, id, 1.0f);
+        for (auto [id, v] : { std::pair { cb::pid::tuneOn, 0.0f }, std::pair { cb::pid::ride, 0.0f }, std::pair { cb::pid::limitOn, 0.0f },
+                              std::pair { cb::pid::inTrim, 0.0f }, std::pair { cb::pid::output, 0.0f }, std::pair { cb::pid::mix, 100.0f },
+                              std::pair { cb::pid::easyClean, 50.0f }, std::pair { cb::pid::easyWarm, 50.0f }, std::pair { cb::pid::easyBig, 50.0f },
+                              std::pair { cb::pid::easySpace, 50.0f }, std::pair { cb::pid::easyTune, 0.0f } })
+            setParam (p, id, v);
+        const int lat = p.getLatencySamples();
+        juce::Random r2 (7);
+        std::vector<float> in, out;
+        for (int b = 0; b < 200; ++b)
+        {
+            juce::AudioBuffer<float> buf (2, 256);
+            for (int i = 0; i < 256; ++i) { const float v = 0.25f * (r2.nextFloat() * 2.0f - 1.0f); buf.setSample (0, i, v); buf.setSample (1, i, v); in.push_back (v); }
+            juce::MidiBuffer m; p.processBlock (buf, m);
+            for (int i = 0; i < 256; ++i) out.push_back (buf.getSample (0, i));
+        }
+        double e = 0, d = 0;
+        for (size_t i = 20000; i < out.size(); ++i) { e += (double) in[i - (size_t) lat] * in[i - (size_t) lat]; d += std::pow ((double) out[i] - in[i - (size_t) lat], 2.0); }
+        const double nullDb = 10.0 * std::log10 (d / e + 1e-30);
+        std::cout << "BYPASS all sections: output vs input delayed " << lat << " samples nulls to " << nullDb << " dB" << std::endl;
+        CHECK (nullDb < -60.0, "BYPASS all sections does not null against the delayed input (" << nullDb << " dB)");
+
+        // click check: flip each bypass on a steady 220 Hz tone; max sample step stays near the tone's own
+        float worst = 0.0f, ref = 0.0f;
+        for (auto* id : { cb::pid::bypMic, cb::pid::bypSmooth, cb::pid::bypDrive, cb::pid::bypTone, cb::pid::bypEcho, cb::pid::bypSpace, cb::pid::bypWidth })
+        {
+            VocalEraProcessor q; q.prepareToPlay (fs, 256); q.loadEra (1);
+            float last = 0.0f, maxStep = 0.0f, maxStepRef = 0.0f;
+            for (int b = 0; b < 160; ++b)
+            {
+                if (b == 100) setParam (q, id, 1.0f);
+                juce::AudioBuffer<float> buf (2, 256);
+                for (int i = 0; i < 256; ++i) { const float v = 0.3f * std::sin (2.0f * juce::MathConstants<float>::pi * 220.0f * (float) (b * 256 + i) / 48000.0f); buf.setSample (0, i, v); buf.setSample (1, i, v); }
+                juce::MidiBuffer m; q.processBlock (buf, m);
+                for (int i = 0; i < 256; ++i)
+                {
+                    const float y = buf.getSample (0, i), st = std::abs (y - last); last = y;
+                    if (b >= 60 && b < 100) maxStepRef = std::max (maxStepRef, st);
+                    if (b >= 100 && b < 104) maxStep = std::max (maxStep, st);
+                }
+            }
+            worst = std::max (worst, maxStep / std::max (1e-6f, maxStepRef)); ref = std::max (ref, maxStepRef);
+        }
+        std::cout << "BYPASS switching: worst sample step during a switch = " << worst << "x the steady-state step" << std::endl;
+        CHECK (worst < 2.0f, "BYPASS switch clicks (" << worst << "x)");
+    }
+
+    // 5u) LOW CPU, MONO check, clip latch, CPU meter
+    {
+        auto cpuFor = [&] (bool low)
+        {
+            VocalEraProcessor p; p.prepareToPlay (48000.0, 256); p.loadStarterPreset (cb::getNumStarterPresets() - 1); // Ike Sound
+            setParam (p, cb::pid::harmony, 50.0f); setParam (p, cb::pid::smoothRes, 60.0f); setParam (p, cb::pid::lowCpu, low ? 1.0f : 0.0f);
+            bool finite;
+            const auto t0 = juce::Time::getMillisecondCounterHiRes();
+            runNoise (p, 2, 256, 48000 * 10 / 256, rng, finite);
+            return std::make_pair (juce::Time::getMillisecondCounterHiRes() - t0, p.meters.cpuLoad.load());
+        };
+        const auto hi = cpuFor (false), lo = cpuFor (true);
+        std::cout << "LOW CPU: Ike Sound + harmony + res, 10 s stereo: " << hi.first << " ms normal vs " << lo.first << " ms LOW CPU ("
+                  << juce::roundToInt (100.0 * (1.0 - lo.first / hi.first)) << "% less); CPU meter read " << hi.second * 100.0f << "% / " << lo.second * 100.0f << "%" << std::endl;
+        CHECK (lo.first < hi.first * 0.9, "LOW CPU saves less than 10%");
+        CHECK (hi.second > 0.0f && hi.second < 1.0f, "CPU meter out of range");
+
+        VocalEraProcessor p; p.prepareToPlay (48000.0, 256); p.loadEra (2);
+        setParam (p, cb::pid::width, 100.0f);
+        juce::Random r3 (3);
+        auto run = [&] (int blocks, float amp)
+        {
+            for (int b = 0; b < blocks; ++b)
+            {
+                juce::AudioBuffer<float> buf (2, 256);
+                for (int i = 0; i < 256; ++i) { const float v = amp * std::sin (2.0f * juce::MathConstants<float>::pi * 330.0f * (float) (b * 256 + i) / 48000.0f) + 0.02f * r3.nextFloat(); buf.setSample (0, i, v); buf.setSample (1, i, v); }
+                juce::MidiBuffer m; p.processBlock (buf, m);
+                if (b == blocks - 1) return std::abs (buf.getSample (0, 100) - buf.getSample (1, 100));
+            }
+            return 0.0f;
+        };
+        run (200, 0.2f);
+        const float corr = p.meters.correlation.load(), loss = p.meters.monoLossDb.load();
+        p.setMonoCheck (true);
+        const float lrDiff = run (20, 0.2f);
+        p.setMonoCheck (false);
+        std::cout << "MONO check: correlation " << corr << ", mono sum " << loss << " dB vs stereo; with MONO on L-R = " << lrDiff << std::endl;
+        CHECK (corr > -1.01f && corr <= 1.01f && lrDiff < 1e-6f, "MONO check broken");
+        CHECK (! p.meters.inClip.load(), "clip latched without clipping");
+        run (4, 1.2f);
+        CHECK (p.meters.inClip.load(), "input clip not latched at 1.2 FS");
+        std::cout << "CLIP: input clip latched at 1.2 FS, not at 0.2 FS" << std::endl;
+    }
+
+    // 5v) UNDO / REDO, A/B, user presets (save -> load -> delete)
+    {
+        VocalEraProcessor p; p.prepareToPlay (48000.0, 256);
+        auto& pm = p.getPresets();
+        auto gesture = [&] (const char* id, float v)
+        {
+            auto* prm = p.apvts.getParameter (id);
+            prm->beginChangeGesture(); prm->setValueNotifyingHost (prm->convertTo0to1 (v)); prm->endChangeGesture();
+            juce::Thread::sleep (300); pm.tick();
+        };
+        auto val = [&] (const char* id) { return p.apvts.getRawParameterValue (id)->load(); };
+        pm.tick();
+        const float d0 = val (cb::pid::drive);
+        gesture (cb::pid::drive, 70.0f);
+        gesture (cb::pid::space, 10.0f);
+        // automation (no gesture) must not create an undo step
+        setParam (p, cb::pid::echo, 33.0f); pm.tick();
+        const int depth = pm.undoDepth();
+        pm.undo();
+        const bool u1 = std::abs (val (cb::pid::space) - 10.0f) > 0.01f && std::abs (val (cb::pid::drive) - 70.0f) < 0.01f;
+        pm.undo();
+        const bool u2 = std::abs (val (cb::pid::drive) - d0) < 0.01f;
+        pm.redo();
+        const bool r1 = std::abs (val (cb::pid::drive) - 70.0f) < 0.01f;
+        std::cout << "UNDO: " << depth << " steps after 2 edits + automation; undo/undo/redo " << (u1 && u2 && r1 ? "ok" : "WRONG") << std::endl;
+        CHECK (depth == 2 && u1 && u2 && r1, "UNDO/REDO wrong (depth " << depth << ")");
+
+        // A/B
+        gesture (cb::pid::mic, 0.0f);
+        pm.selectSlot (1);                    // B starts as a copy of A
+        gesture (cb::pid::mic, 2.0f);
+        pm.selectSlot (0);
+        const bool a = juce::roundToInt (val (cb::pid::mic)) == 0;
+        pm.selectSlot (1);
+        const bool b = juce::roundToInt (val (cb::pid::mic)) == 2;
+        std::cout << "A/B: slot A mic " << (a ? "kept" : "LOST") << ", slot B mic " << (b ? "kept" : "LOST") << std::endl;
+        CHECK (a && b, "A/B slots don't hold their settings");
+
+        // user preset round trip (temporary category, deleted again)
+        gesture (cb::pid::drive, 42.0f);
+        const auto res = pm.saveUser ("dsp-check temp", "zz-dsp-check");
+        gesture (cb::pid::drive, 5.0f);
+        int idx = -1;
+        for (int i = 0; i < (int) pm.entries().size(); ++i) if (pm.entries()[(size_t) i].name == "dsp-check temp") idx = i;
+        if (idx >= 0) pm.load (idx);
+        const bool rt = std::abs (val (cb::pid::drive) - 42.0f) < 0.01f;
+        const int nFactory = cb::getNumStarterPresets();
+        std::cout << "PRESETS: " << nFactory << " factory in " << pm.categories().size() << " categories; user save/load round trip "
+                  << (res.wasOk() && rt ? "ok" : "FAILED " + res.getErrorMessage()) << std::endl;
+        CHECK (res.wasOk() && rt, "user preset save/load failed");
+        if (idx >= 0) pm.deleteUser (idx);
+        cb::PresetManager::userFolder().getChildFile ("zz-dsp-check").deleteRecursively();
+    }
+
     // 6) CPU
     {
         VocalEraProcessor p;

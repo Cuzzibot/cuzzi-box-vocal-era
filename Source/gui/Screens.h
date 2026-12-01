@@ -13,13 +13,13 @@ namespace cb::ui
 class TabbedGlass : public juce::Component
 {
 public:
-    std::function<void (int)> onTab;   // 0 EASY, 1 EQ, 2 METER, 3 ADV
+    std::function<void (int)> onTab;   // 0 EASY, 1 EQ, 2 METER, 3 ADV, 4 PRESETS
     void paintOverChildren (juce::Graphics&) override;
 
 protected:
     void paintHeader (juce::Graphics&, int activeTab, VocalEraProcessor&);
     bool handleTabClick (juce::Point<float>);
-    std::array<juce::Rectangle<float>, 4> tabHits;
+    std::array<juce::Rectangle<float>, 5> tabHits;
 };
 
 //==============================================================================
@@ -79,13 +79,59 @@ class MeterScreen : public TabbedGlass, private juce::Timer
 {
 public:
     explicit MeterScreen (VocalEraProcessor&);
+    ~MeterScreen() override;
     void paint (juce::Graphics&) override;
-    void mouseDown (const juce::MouseEvent& e) override { handleTabClick (e.position); }
+    void resized() override;
+    void mouseDown (const juce::MouseEvent& e) override;
 
 private:
     void timerCallback() override;
     VocalEraProcessor& proc;
+    juce::TextButton mono { "MONO" }, lowCpu { "LOW CPU" };
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> lowAtt;
+    float cpu = 0.0f, corr = 1.0f, monoLoss = 0.0f;
+    juce::Rectangle<float> clipHit;
     float needle = 0.0f, inDb = -60.0f, outDb = -60.0f, grDb = 0.0f, dsDb = 0.0f, resDb = 0.0f, rideDb = 0.0f;
+};
+
+//==============================================================================
+// PRESETS screen: categories on the left, presets on the right (factory +
+// the user's own files), SAVE / DELETE / FOLDER, and the current preset with
+// a modified marker. Double-click (or LOAD) loads.
+class PresetScreen : public TabbedGlass, private juce::Timer, private juce::ListBoxModel
+{
+public:
+    explicit PresetScreen (VocalEraProcessor&);
+    ~PresetScreen() override;
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void mouseDown (const juce::MouseEvent& e) override { handleTabClick (e.position); }
+    void visibilityChanged() override;
+    void refresh();
+    std::function<void (const juce::String&)> onToast;
+
+private:
+    struct CatModel : juce::ListBoxModel
+    {
+        PresetScreen& o; explicit CatModel (PresetScreen& s) : o (s) {}
+        int getNumRows() override { return o.cats.size(); }
+        void paintListBoxItem (int row, juce::Graphics&, int w, int h, bool selected) override;
+        void selectedRowsChanged (int row) override { o.selectCategory (row); }
+    } catModel { *this };
+    int getNumRows() override { return (int) shown.size(); }
+    void paintListBoxItem (int row, juce::Graphics&, int w, int h, bool selected) override;
+    void listBoxItemDoubleClicked (int row, const juce::MouseEvent&) override;
+    void selectCategory (int row);
+    void timerCallback() override;
+    void loadSelected();
+    void save();
+
+    VocalEraProcessor& proc;
+    juce::StringArray cats;
+    std::vector<int> shown;       // entry indices in the selected category
+    juce::ListBox catList { "categories" }, presetList { "presets" };
+    juce::TextButton loadB { "LOAD" }, saveB { "SAVE" }, delB { "DELETE" }, folderB { "FOLDER" };
+    juce::String lastHeader;
 };
 
 //==============================================================================

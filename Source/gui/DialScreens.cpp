@@ -68,6 +68,16 @@ void SectionDetail::addMeter (const juce::String& label, std::function<float()> 
     meters.push_back ({ label, std::move (read), 0.0f });
 }
 
+void SectionDetail::addBypass (juce::AudioProcessorValueTreeState& apvts, const char* id, const juce::String& label)
+{
+    auto t = std::make_unique<juce::ToggleButton> (label);
+    t->setTooltip (label + ": switch this section out (click-free) to compare");
+    addAndMakeVisible (*t);
+    bypassAtts.push_back (std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (apvts, id, *t));
+    bypasses.push_back (std::move (t));
+    resized();
+}
+
 void SectionDetail::visibilityChanged()
 {
     if (isVisible() && ! meters.empty()) startTimerHz (30);
@@ -103,7 +113,11 @@ void SectionDetail::resized()
     auto top = r.removeFromTop (18);
     close.setBounds (top.removeFromRight (54));
     r.removeFromTop (6);
-    if (hint.isNotEmpty()) r.removeFromBottom (12);
+    if (hint.isNotEmpty() || ! bypasses.empty())
+    {
+        auto bottom = r.removeFromBottom (14);
+        for (auto& b : bypasses) { b->setBounds (bottom.removeFromLeft (84)); bottom.removeFromLeft (4); }
+    }
 
     float units = 0.0f;
     for (auto& it : items) units += it->combo ? 1.7f : 1.0f;

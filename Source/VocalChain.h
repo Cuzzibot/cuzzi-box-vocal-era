@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_dsp/juce_dsp.h>
@@ -16,6 +17,7 @@
 #include "dsp/Rider.h"
 #include "dsp/Limiter.h"
 #include "dsp/Harmony.h"
+#include "dsp/SectionBypass.h"
 
 namespace cb
 {
@@ -29,6 +31,9 @@ struct ChainParams
     int   mic = 0;      float micProx = 0.5f, micColor = 0.5f;
     bool limitOn = true, echoThrow = false; float limitCeilingDb = -1.0f;
     float harmony = 0.0f; int harmMode = 0;
+    enum Sec { sMic = 0, sTame, sSmooth, sDrive, sTone, sEcho, sSpace, sWidth, numSecs };
+    std::array<bool, numSecs> secBypass {};
+    bool lowCpu = false;   // LOW CPU: no harmony / resonance tamer, control-rate reverb modulation
     float tame = 0.3f,  deessFreq = 6500.0f, deessRange = 10.0f, deessSens = 0.5f;
     bool deessAuto = true, deessNarrow = false, deessListen = false, sProtect = true;
     float smoothRes = 0.25f, resDepth = 8.0f, resSpeed = 0.5f, resSharp = 0.5f;
@@ -84,6 +89,7 @@ private:
     int maxBlock = 512, numCh = 2, latency = 0, latencyFull = 0, latencyLow = 0, chainLatency = 0, chainFull = 0, chainLow = 0;
     dsp::TruePeakLimiter limiter;
     dsp::Harmony harm;
+    std::array<dsp::SectionBypass, ChainParams::numSecs> byp;
     juce::AudioBuffer<float> harmBuf;
     std::vector<float> harmIn;
     bool trackMode = false;
