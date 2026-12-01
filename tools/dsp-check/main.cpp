@@ -1121,6 +1121,54 @@ int main()
         CHECK (std::abs (scale - 67.0f) < 0.1f, "TUNE MIDI: Scale mode did not use the held notes");
     }
 
+    // 5o) SPACE: echo density (NED, 1.0 = noise-like) and decay of Plate / Spring / Room
+    {
+        const float fs = 48000.0f;
+        for (int type : { 0, 1, 2 })
+        {
+            cb::dsp::Space sp; sp.prepare (fs);
+            const int N = (int) (fs * 3.0f);
+            std::vector<float> inL ((size_t) N, 0.0f), key ((size_t) N, 0.0f), oL ((size_t) N, 0.0f), oR ((size_t) N, 0.0f);
+            inL[0] = 1.0f;
+            for (int pos = 0; pos < N; pos += 256)
+            {
+                const float* in[2] = { inL.data() + pos, inL.data() + pos };
+                float* out[2] = { oL.data() + pos, oR.data() + pos };
+                sp.process (in, 2, std::min (256, N - pos), key.data() + pos, out, 1.0f, type, 2.0f, 0.0f, 0.3f, 0.0f, 20.0f);
+            }
+            auto ned = [&] (float t0, float t1)
+            {
+                double acc = 0.0; int nw = 0;
+                const int W = (int) (0.02f * fs);
+                for (int a = (int) (t0 * fs); a + W <= (int) (t1 * fs); a += W)
+                {
+                    double e = 0.0; for (int i = a; i < a + W; ++i) e += (double) oL[(size_t) i] * oL[(size_t) i];
+                    const double sd = std::sqrt (e / W); int c = 0;
+                    for (int i = a; i < a + W; ++i) c += std::abs (oL[(size_t) i]) > sd ? 1 : 0;
+                    acc += (double) c / W / 0.3173; ++nw;
+                }
+                return (float) (acc / std::max (1, nw));
+            };
+            // RT60 from the energy decay curve (-5 -> -25 dB, x3)
+            std::vector<double> edc ((size_t) N);
+            double run = 0.0;
+            for (int i = N - 1; i >= 0; --i) { run += (double) oL[(size_t) i] * oL[(size_t) i] + (double) oR[(size_t) i] * oR[(size_t) i]; edc[(size_t) i] = run; }
+            int i5 = -1, i25 = -1;
+            for (int i = 0; i < N; ++i)
+            {
+                const double db = 10.0 * std::log10 (edc[(size_t) i] / edc[0] + 1e-30);
+                if (i5 < 0 && db < -5.0) i5 = i;
+                if (i25 < 0 && db < -25.0) { i25 = i; break; }
+            }
+            const float rt60 = (i5 >= 0 && i25 > i5) ? 3.0f * (float) (i25 - i5) / fs : -1.0f;
+            const float d1 = ned (0.05f, 0.15f), d2 = ned (0.15f, 0.6f);
+            std::cout << "SPACE " << (type == 0 ? "Plate " : type == 1 ? "Spring" : "Room  ") << ": echo density (NED) 50-150 ms "
+                      << d1 << ", 150-600 ms " << d2 << "; RT60 " << rt60 << " s (DECAY 2.0 s)" << std::endl;
+            if (type == 0) { CHECK (d2 > 0.85f, "Plate tail not dense"); CHECK (rt60 > 1.3f && rt60 < 2.8f, "Plate RT60 off: " << rt60); }
+            if (type == 2) { CHECK (d2 > 0.8f, "Room tail not dense"); CHECK (rt60 > 0.6f && rt60 < 1.9f, "Room RT60 off: " << rt60); }
+        }
+    }
+
     // 6) CPU
     {
         VocalEraProcessor p;

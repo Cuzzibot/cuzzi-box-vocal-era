@@ -10,7 +10,7 @@ using namespace pid;
 // Mic index: 0 Vintage Tube Condenser, 1 Ribbon, 2 70s Dynamic,
 //            3 Broadcast Dynamic, 4 Modern Bright Condenser, 5 Phone
 // compMode: 0 Opto, 1 FET, 2 Vox.  satMode: 0 Tape, 1 Tube, 2 Console.
-// spaceType: 0 Plate, 1 Spring.  widthMode: 0 Micro Shift, 1 Doubler, 2 Wide.
+// spaceType: 0 Plate, 1 Spring, 2 Room.  widthMode: 0 Micro Shift, 1 Doubler, 2 Wide.
 // echoNote: 0 1/2, 1 1/4D, 2 1/4, 3 1/4T, 4 1/8D, 5 1/8, 6 1/8T, 7 1/16
 
 // 70s KINGSTON DUB - the roots lane: dynamic mic into tape, warm and dark,

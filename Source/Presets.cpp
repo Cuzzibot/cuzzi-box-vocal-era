@@ -27,7 +27,7 @@ const EraSetting kCleanLead[] = {
 
 // Rap / spoken upfront: dry, dense, de-essed, doubled.
 const EraSetting kRapUpfront[] = {
-    { echo, 8 }, { space, 10 }, { spaceDecay, 0.8f }, { smooth, 65 }, { tame, 45 }, { drive, 35 }, { width, 30 }, { widthMode, 1 } };
+    { echo, 8 }, { space, 14 }, { spaceType, 2 }, { spaceDecay, 0.8f }, { smooth, 65 }, { tame, 45 }, { drive, 35 }, { width, 30 }, { widthMode, 1 } };
 
 // Dreamy / ambient: long plate, dotted echo, wide.
 const EraSetting kDreamy[] = {

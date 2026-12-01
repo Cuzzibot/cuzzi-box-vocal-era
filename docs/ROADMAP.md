@@ -50,7 +50,10 @@ high-impact first.
       445 Hz + held A#4 -> 69.998, C-E-G held -> 66.991) and a Custom scale
       (tap the keyboard; saved with the session). AU is now a music effect (aumf)
       so it can take MIDI
-- [ ] Reverb: denser, modulated plate / spring / room
+- [x] Reverb: Plate now has a modulated read + allpass diffuser in every FDN
+      line (early echo density NED 0.86 -> 0.96, RT60 1.78 s for DECAY 2.0);
+      new ROOM (early reflections + room-size network, NED 1.03, RT60 1.40 s
+      capped); Spring kept. Rap Upfront preset uses ROOM
 - [ ] Tape echo: cleaner feedback path, saturation, wow/flutter voicing;
       THROW key (momentary send, tempo-synced, TAP tempo without host)
 - [ ] Compressor / Tame / Res voicings by ear

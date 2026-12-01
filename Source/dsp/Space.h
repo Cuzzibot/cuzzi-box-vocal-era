@@ -8,8 +8,11 @@ namespace cb::dsp
 {
 // SPACE: our own reverbs.
 //  Plate  - input diffusion (4 allpasses) into an 8-line feedback delay
-//           network with a Hadamard mixing matrix and per-line damping.
-//           Dense, bright, smooth - the classic vocal plate idea.
+//           network with a Hadamard mixing matrix, an allpass diffuser and a
+//           slow, independently modulated read inside EVERY line, and per-line
+//           damping. Dense, bright, smooth, no metallic ringing.
+//  Room   - the same network at room size (shorter lines, darker, decay
+//           capped) behind a set of panned early reflections.
 //  Spring - a dispersive loop: a chain of stretched allpasses inside a
 //           feedback delay, band-limited, which gives the "boing"/drip of a
 //           spring tank - the dub/roots sound.
@@ -32,11 +35,24 @@ public:
         }
 
         static constexpr float fdnMs[8] = { 31.7f, 37.3f, 41.9f, 45.1f, 53.9f, 59.3f, 67.7f, 73.1f };
+        static constexpr float roomMs[8] = { 11.3f, 13.7f, 15.1f, 17.9f, 19.3f, 22.1f, 24.7f, 27.1f };
+        static constexpr float apMs[8] = { 1.13f, 1.71f, 2.29f, 2.83f, 3.31f, 3.89f, 4.27f, 4.93f };
+        static constexpr float rate[8] = { 0.13f, 0.21f, 0.29f, 0.37f, 0.47f, 0.59f, 0.71f, 0.87f };
+        modDepth = 0.00032f * sr; // +/-0.32 ms
         for (int i = 0; i < 8; ++i)
         {
             fdnLen[(size_t) i] = std::max (8, (int) (fdnMs[i] * scale));
-            fdn[(size_t) i].resize (fdnLen[(size_t) i] + 64);
+            roomLen[(size_t) i] = std::max (8, (int) (roomMs[i] * scale));
+            fdn[(size_t) i].resize (fdnLen[(size_t) i] + (int) modDepth + 64);
+            apLen[(size_t) i] = std::max (2, (int) (apMs[i] * scale));
+            loopAp[(size_t) i].resize (apLen[(size_t) i] + 2);
+            lfoInc[(size_t) i] = 2.0f * kPi * rate[i] / sr;
+            lfoPh[(size_t) i] = 2.0f * kPi * (float) i / 8.0f;
         }
+        // early reflections for ROOM (ms, gain, pan -1..1)
+        static constexpr float erMs[8] = { 4.3f, 7.9f, 11.2f, 14.6f, 19.1f, 23.7f, 29.3f, 34.9f };
+        for (int i = 0; i < 8; ++i) erLen[(size_t) i] = (int) (erMs[i] * scale);
+        erLine.resize ((int) (0.04f * sr) + 8);
 
         static constexpr float springMs[2] = { 37.0f, 43.0f };
         for (int c = 0; c < 2; ++c)
@@ -62,6 +78,8 @@ public:
         for (auto& d : preDelay) d.reset();
         for (auto& d : diff) d.reset();
         for (auto& d : fdn) d.reset();
+        for (auto& d : loopAp) d.reset();
+        erLine.reset();
         for (auto& d : springLoop) d.reset();
         for (auto& row : springAp) for (auto& d : row) d.reset();
         for (auto& f : inBand) f.reset();
@@ -90,14 +108,24 @@ public:
         const float pd = std::clamp (preDelayMs * 0.001f * sr, 2.0f, (float) preDelay[0].capacity());
         const float dampK = lerp (0.05f, 0.75f, damp01);
 
+        if (type != lastType)
+        {
+            // the network changes size: start the new tail clean
+            for (auto& d : fdn) d.reset();
+            for (auto& d : loopAp) d.reset();
+            damp.fill (0.0f);
+            lastType = type;
+        }
+        const bool room = type == 2;
+        const float rtUse = room ? std::min (rt, 1.6f) : rt;
+        const auto& lens = room ? roomLen : fdnLen;
         std::array<float, 8> fdnGain {};
         for (int i = 0; i < 8; ++i)
-            fdnGain[(size_t) i] = std::pow (10.0f, -3.0f * (float) fdnLen[(size_t) i] / (rt * sr));
+            fdnGain[(size_t) i] = std::pow (10.0f, -3.0f * (float) (lens[(size_t) i] + apLen[(size_t) i]) / (rtUse * sr));
         std::array<float, 2> springGain {};
         for (int c = 0; c < 2; ++c)
             springGain[(size_t) c] = std::pow (10.0f, -3.0f * (float) (springLen[(size_t) c] + kSpringAp * kSpringStretch) / (rt * sr));
 
-        const float lfoInc = 2.0f * kPi * 0.3f / sr;
 
         for (int i = 0; i < n; ++i)
         {
@@ -112,10 +140,24 @@ public:
             const float x = preDelay[0].read (pd);
 
             float wetL = 0.0f, wetR = 0.0f;
-            if (type == 0) plate (x, fdnGain, dampK, wetL, wetR);
-            else           spring (x, springGain, dampK, wetL, wetR);
+            if (type == 1) spring (x, springGain, dampK, wetL, wetR);
+            else if (room)
+            {
+                // early reflections, then the room-size network (darker)
+                erLine.push (x);
+                static constexpr float erG[8] = { 0.62f, 0.55f, 0.48f, 0.42f, 0.36f, 0.31f, 0.26f, 0.22f };
+                static constexpr float erPan[8] = { -0.7f, 0.6f, -0.3f, 0.8f, -0.9f, 0.2f, 0.5f, -0.5f };
+                float eL = 0.0f, eR = 0.0f;
+                for (int k = 0; k < 8; ++k)
+                {
+                    const float v = erLine.readInt (erLen[(size_t) k]) * erG[k];
+                    eL += v * (1.0f - erPan[k]) * 0.5f; eR += v * (1.0f + erPan[k]) * 0.5f;
+                }
+                plate (x * 0.7f, fdnGain, std::min (0.9f, dampK + 0.15f), wetL, wetR, roomLen);
+                wetL = 0.8f * wetL + eL; wetR = 0.8f * wetR + eR;
+            }
+            else plate (x, fdnGain, dampK, wetL, wetR, fdnLen);
 
-            lfo += lfoInc; if (lfo > 2.0f * kPi) lfo -= 2.0f * kPi;
 
             if (numCh > 1) { out[0][i] += wetL * g; out[1][i] += wetR * g; }
             else           out[0][i] += 0.5f * (wetL + wetR) * g;
@@ -134,7 +176,7 @@ private:
         return delayed - gain * v;
     }
 
-    void plate (float x, const std::array<float, 8>& gains, float dampK, float& outL, float& outR) noexcept
+    void plate (float x, const std::array<float, 8>& gains, float dampK, float& outL, float& outR, const std::array<int, 8>& lens) noexcept
     {
         // input diffusion
         x = allpass (diff[0], diffLen[0], x, 0.72f);
@@ -143,12 +185,14 @@ private:
         x = allpass (diff[3], diffLen[3], x, 0.62f);
 
         std::array<float, 8> s {};
-        const float modA = 8.0f + std::sin (lfo) * 6.0f, modB = 8.0f + std::cos (lfo) * 6.0f;
         for (int k = 0; k < 8; ++k)
         {
-            const float v = k == 1 ? fdn[1].read ((float) fdnLen[1] + modA)
-                          : k == 5 ? fdn[5].read ((float) fdnLen[5] + modB)
-                                   : fdn[(size_t) k].readInt (fdnLen[(size_t) k]);
+            // every line: slow modulated read (breaks up ringing modes) + allpass diffuser (density)
+            lfoPh[(size_t) k] += lfoInc[(size_t) k];
+            if (lfoPh[(size_t) k] > 2.0f * kPi) lfoPh[(size_t) k] -= 2.0f * kPi;
+            const float mod = modDepth * (1.0f + std::sin (lfoPh[(size_t) k]));
+            float v = fdn[(size_t) k].read ((float) lens[(size_t) k] + mod);
+            v = allpass (loopAp[(size_t) k], apLen[(size_t) k], v, 0.45f);
             damp[(size_t) k] = v + dampK * (damp[(size_t) k] - v); // one-pole low-pass in the loop
             s[(size_t) k] = damp[(size_t) k] * gains[(size_t) k];
         }
@@ -196,6 +240,12 @@ private:
     std::array<DelayLine, 8> fdn;
     std::array<int, 8> fdnLen {};
     std::array<float, 8> damp {};
+    std::array<int, 8> roomLen {}, apLen {}, erLen {};
+    std::array<DelayLine, 8> loopAp;
+    std::array<float, 8> lfoInc {}, lfoPh {};
+    DelayLine erLine;
+    float modDepth = 15.0f;
+    int lastType = 0;
     std::array<DelayLine, 2> springLoop;
     std::array<int, 2> springLen {};
     std::array<std::array<DelayLine, kSpringAp>, 2> springAp;

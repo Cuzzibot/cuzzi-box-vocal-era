@@ -193,7 +193,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         std::make_unique<APF> (id (pid::echoDuck), "Echo Duck", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 35.0f, pctAttr()));
 
     addGroup ("space", "Space",
-        std::make_unique<APC> (id (pid::spaceType), "Space Type", juce::StringArray { "Plate", "Spring" }, 0),
+        std::make_unique<APC> (id (pid::spaceType), "Space Type", juce::StringArray { "Plate", "Spring", "Room" }, 0),
         std::make_unique<APF> (id (pid::spaceDecay), "Space Decay", skewed (0.2f, 10.0f, 1.8f, 0.01f), 1.8f, withUnit ("s", 2)),
         std::make_unique<APF> (id (pid::spacePreDelay), "Space Pre-Delay", juce::NormalisableRange<float> (0.0f, 200.0f, 0.1f), 20.0f, withUnit ("ms", 0)),
         std::make_unique<APF> (id (pid::spaceDamp), "Space Damping", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 40.0f, pctAttr()),
