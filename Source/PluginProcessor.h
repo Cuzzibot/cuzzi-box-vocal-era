@@ -62,6 +62,9 @@ public:
     int getTuneNoteMask() const;
     int getCustomNotes() const;          // the user's own scale (Custom)
     void setCustomNotes (int mask);
+    // TAP tempo (used for synced echo when the host has no tempo)
+    void tapTempo (double nowMs = -1.0);
+    float getTapBpm() const noexcept { return tapBpm.load(); }
     int getMidiMask() const noexcept { return midiMaskAtomic.load(); } // 0 = no MIDI notes held
     void setTuneNoteMask (int mask);
 
@@ -147,6 +150,9 @@ private:
     cb::dsp::UiSounds uiSounds;
     std::atomic<bool> uiSoundsEnabled { true };
     std::atomic<int> tuneMaskAtomic { 0xFFF }, midiMaskAtomic { 0 };
+    std::atomic<float> tapBpm { 120.0f };
+    std::array<double, 5> taps {};
+    int numTaps = 0;
     std::array<bool, 128> midiHeld {};
     int midiLast = -1;
     void handleMidi (const juce::MidiBuffer&) noexcept;
@@ -195,7 +201,7 @@ private:
             *dblDelay, *dblDetune, *widthMode, *widthLowCut,
             *ride, *rideTarget, *rideSpeed, *toneTilt,
             *tuneOn, *tuneSpeed, *tuneHumanize, *tuneRefMode, *tuneRefCents,
-            *trackMode, *tuneAutoFix, *tuneMidi, *limitOn, *limitCeiling, *duckRelease, *deessAuto, *deessSens, *deessMode, *deessListen, *sProtect, *easyClean, *easyWarm, *easyBig, *easySpace, *easyTune;
+            *trackMode, *tuneAutoFix, *tuneMidi, *echoThrow, *limitOn, *limitCeiling, *duckRelease, *deessAuto, *deessSens, *deessMode, *deessListen, *sProtect, *easyClean, *easyWarm, *easyBig, *easySpace, *easyTune;
     } raw {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalEraProcessor)

@@ -26,7 +26,7 @@ struct ChainParams
     bool tuneOn = false; int tuneMask = 0xFFF; float tuneSpeed = 0.5f, tuneHumanize = 0.2f;
     int tuneRefMode = 0; float tuneRefCents = 0.0f; // 0 A440, 1 auto (from the singer), 2 manual
     int   mic = 0;      float micProx = 0.5f, micColor = 0.5f;
-    bool limitOn = true; float limitCeilingDb = -1.0f;
+    bool limitOn = true, echoThrow = false; float limitCeilingDb = -1.0f;
     float tame = 0.3f,  deessFreq = 6500.0f, deessRange = 10.0f, deessSens = 0.5f;
     bool deessAuto = true, deessNarrow = false, deessListen = false, sProtect = true;
     float smoothRes = 0.25f, resDepth = 8.0f, resSpeed = 0.5f, resSharp = 0.5f;

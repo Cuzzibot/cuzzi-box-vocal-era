@@ -46,4 +46,6 @@ inline juce::Point<float> speakerCentre() { return { 722.0f, 384.0f }; }
 inline juce::Rectangle<float> trackKey()  { return { 664.0f, 414.0f, 78.0f, 24.0f }; }
 // latching GUIDE key, left of TRACK
 inline juce::Rectangle<float> guideKey()  { return { 580.0f, 414.0f, 78.0f, 24.0f }; }
+inline juce::Rectangle<float> throwKey()  { return { 258.0f, 414.0f, 78.0f, 24.0f }; }
+inline juce::Rectangle<float> tapKey()    { return { 342.0f, 414.0f, 78.0f, 24.0f }; }
 } // namespace cb::ui::layout

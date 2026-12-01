@@ -290,6 +290,30 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
         setGuideVisible (guideKey.getToggleState());
     };
     addAndMakeVisible (guideKey);
+
+    throwKey.getProperties().set ("cbKey", true);
+    throwKey.setTooltip ("THROW: hold to send the vocal into a long echo (dub throw). Let go and the echo rings out. Synced to the song tempo (or TAP).");
+    throwKey.onStateChange = [this]
+    {
+        const bool down = throwKey.isDown();
+        if (down == throwDown) return;
+        throwDown = down;
+        if (auto* prm = proc.apvts.getParameter (pid::echoThrow))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (down ? 1.0f : 0.0f);
+            prm->endChangeGesture();
+        }
+    };
+    addAndMakeVisible (throwKey);
+    tapKey.getProperties().set ("cbKey", true);
+    tapKey.setTooltip ("TAP: tap the beat to set the echo tempo when the song has no tempo (standalone, or a host that sends none).");
+    tapKey.onClick = [this]
+    {
+        proc.tapTempo();
+        tapKey.setButtonText ("TAP " + juce::String (juce::roundToInt (proc.getTapBpm())));
+    };
+    addAndMakeVisible (tapKey);
     addChildComponent (guideStrip);
     guideStrip.setVisible (proc.isGuideOn());
     addChildComponent (firstRun);
@@ -460,6 +484,8 @@ void VocalEraEditor::resized()
     firstRun.setBounds (gl.reduced (6, 6));
     guideStrip.setBounds (gl.getX() + 10, gl.getBottom() - 21, gl.getWidth() - 20, 15);
     guideKey.setBounds (L::guideKey().toNearestInt());
+    throwKey.setBounds (L::throwKey().toNearestInt());
+    tapKey.setBounds (L::tapKey().toNearestInt());
     for (auto& d : details) d->setBounds (gl);
 
     for (size_t i = 0; i < bigKnobs.size(); ++i)

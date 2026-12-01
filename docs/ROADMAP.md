@@ -54,8 +54,10 @@ high-impact first.
       line (early echo density NED 0.86 -> 0.96, RT60 1.78 s for DECAY 2.0);
       new ROOM (early reflections + room-size network, NED 1.03, RT60 1.40 s
       capped); Spring kept. Rap Upfront preset uses ROOM
-- [ ] Tape echo: cleaner feedback path, saturation, wow/flutter voicing;
-      THROW key (momentary send, tempo-synced, TAP tempo without host)
+- [x] Tape echo: emphasis -> asymmetric saturation -> de-emphasis + DC blocker
+      in the loop, wow = sine + random drift; bounded at 95 % feedback (peak
+      0.98). THROW key (momentary, host-synced, TAP tempo when no host tempo):
+      thrown tail -20 dBFS, un-thrown phrase -62 dBFS; TAP 4x500 ms = 120 BPM
 - [ ] Compressor / Tame / Res voicings by ear
 - [x] FINAL true-peak limiter (4x interpolated peak, 1.5 ms lookahead in MIX,
       zero-latency in TRACK), CEILING default -1 dBTP: +6 dB inter-sample-over

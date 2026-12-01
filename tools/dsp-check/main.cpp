@@ -1169,6 +1169,52 @@ int main()
         }
     }
 
+    // 5p) ECHO: THROW sends only while held and the tail rings out; feedback stays bounded; TAP tempo
+    {
+        const float fs = 48000.0f;
+        cb::dsp::TapeEcho e; e.prepare (fs);
+        const int N = (int) (fs * 3.0f);
+        std::vector<float> in ((size_t) N, 0.0f), key ((size_t) N, 0.0f), oL ((size_t) N, 0.0f), oR ((size_t) N, 0.0f);
+        for (int i = 0; i < N; ++i)
+        {
+            const float t = (float) i / fs;
+            const bool a = t < 0.4f, b = t > 1.2f && t < 1.6f;
+            if (a || b) in[(size_t) i] = 0.3f * std::sin (2.0f * juce::MathConstants<float>::pi * 330.0f * t);
+        }
+        for (int pos = 0; pos < N; pos += 256)
+        {
+            const float t = (float) pos / fs;
+            const float* ins[2] = { in.data() + pos, in.data() + pos };
+            float* outs[2] = { oL.data() + pos, oR.data() + pos };
+            // ECHO 0 (no normal send), THROW held only for the first phrase
+            e.process (ins, 2, std::min (256, N - pos), key.data() + pos, outs, 0.0f, 250.0f, 0.35f, 150.0f, 6000.0f, 0.25f, 0.0f, 250.0f, t < 0.4f);
+        }
+        auto rmsDb = [&] (float t0, float t1) { double s = 0; int c = 0; for (int i = (int) (t0 * fs); i < (int) (t1 * fs); ++i) { s += (double) oL[(size_t) i] * oL[(size_t) i]; ++c; }
+                                                return (float) (10.0 * std::log10 (s / std::max (1, c) + 1e-20)); };
+        const float tail = rmsDb (0.45f, 1.1f), later = rmsDb (1.45f, 2.2f);
+        std::cout << "THROW: echo return after release (thrown phrase tail) " << tail << " dBFS; echo of the un-thrown phrase " << later << " dBFS" << std::endl;
+        CHECK (tail > -30.0f, "THROW tail missing");
+        CHECK (later < tail - 25.0f, "THROW leaks un-thrown vocal into the echo");
+        // max feedback + full level on loud noise: bounded
+        cb::dsp::TapeEcho e2; e2.prepare (fs);
+        juce::Random r (2);
+        float pk = 0.0f;
+        for (int b = 0; b < 1500; ++b)
+        {
+            float bl[256], br[256], ol[256] = {}, orr[256] = {}, k[256] = {};
+            for (int i = 0; i < 256; ++i) bl[i] = br[i] = b < 200 ? r.nextFloat() - 0.5f : 0.0f;
+            const float* ins[2] = { bl, br }; float* outs[2] = { ol, orr };
+            e2.process (ins, 2, 256, k, outs, 1.0f, 120.0f, 0.95f, 40.0f, 15000.0f, 1.0f, 0.0f);
+            for (int i = 0; i < 256; ++i) pk = std::max (pk, std::abs (ol[i]));
+        }
+        std::cout << "ECHO: feedback 95 %, level 100 %, 8 s: peak " << pk << std::endl;
+        CHECK (pk < 2.5f && std::isfinite (pk), "ECHO feedback not bounded");
+        VocalEraProcessor p;
+        for (double t : { 1000.0, 1500.0, 2000.0, 2500.0 }) p.tapTempo (t);
+        std::cout << "TAP: 4 taps 500 ms apart -> " << p.getTapBpm() << " BPM" << std::endl;
+        CHECK (std::abs (p.getTapBpm() - 120.0f) < 0.5f, "TAP tempo wrong");
+    }
+
     // 6) CPU
     {
         VocalEraProcessor p;

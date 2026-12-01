@@ -28,7 +28,7 @@ VocalEraProcessor::VocalEraProcessor()
     raw.deessFreq = get (pid::deessFreq); raw.deessRange = get (pid::deessRange);
     raw.deessAuto = get (pid::deessAuto); raw.deessSens = get (pid::deessSens); raw.deessMode = get (pid::deessMode);
     raw.deessListen = get (pid::deessListen); raw.sProtect = get (pid::sProtect);
-    raw.tuneAutoFix = get (pid::tuneAutoFix); raw.tuneMidi = get (pid::tuneMidi);
+    raw.tuneAutoFix = get (pid::tuneAutoFix); raw.tuneMidi = get (pid::tuneMidi); raw.echoThrow = get (pid::echoThrow);
     raw.limitOn = get (pid::limitOn); raw.limitCeiling = get (pid::limitCeiling);
     raw.resDepth = get (pid::resDepth); raw.resSpeed = get (pid::resSpeed); raw.resSharp = get (pid::resSharp);
     raw.compMode = get (pid::compMode); raw.compThresh = get (pid::compThresh); raw.compRatio = get (pid::compRatio);
@@ -195,6 +195,8 @@ void VocalEraProcessor::updateParams() noexcept
             if (auto b = pos->getBpm())
                 if (*b > 20.0 && *b < 400.0) { bpm = (float) *b; hasTempo = true; }
         }
+    if (! hasTempo) bpm = tapBpm.load (std::memory_order_relaxed); // TAP tempo when the host has none
+    p.echoThrow = getP (raw.echoThrow) > 0.5f;
     meters.hostPlaying.store (playing);
     meters.bpm.store (bpm);
     meters.hostHasTempo.store (hasTempo);
@@ -465,6 +467,7 @@ void VocalEraProcessor::setStateInformation (const void* data, int sizeInBytes)
             tuneMaskAtomic.store (getTuneNoteMask());
             currentPreset.store ((int) tree.getProperty ("preset", -1));
             if (tree.hasProperty ("guide")) guideOn.store ((bool) tree.getProperty ("guide"));
+            if (tree.hasProperty ("tapBpm")) tapBpm.store (juce::jlimit (40.0f, 240.0f, (float) tree.getProperty ("tapBpm")));
         }
 }
 
@@ -814,4 +817,19 @@ int VocalEraProcessor::getCustomNotes() const
 void VocalEraProcessor::setCustomNotes (int mask)
 {
     apvts.state.setProperty ("customNotes", mask & 0xFFF, nullptr);
+}
+
+void VocalEraProcessor::tapTempo (double nowMs)
+{
+    if (nowMs < 0.0) nowMs = juce::Time::getMillisecondCounterHiRes();
+    if (numTaps > 0 && nowMs - taps[(size_t) (numTaps - 1)] > 2000.0) numTaps = 0; // new run of taps
+    if (numTaps == (int) taps.size()) { std::rotate (taps.begin(), taps.begin() + 1, taps.end()); --numTaps; }
+    taps[(size_t) numTaps++] = nowMs;
+    if (numTaps >= 2)
+    {
+        const double avg = (taps[(size_t) (numTaps - 1)] - taps[0]) / (numTaps - 1);
+        const float bpm = juce::jlimit (40.0f, 240.0f, (float) (60000.0 / avg));
+        tapBpm.store (bpm);
+        apvts.state.setProperty ("tapBpm", bpm, nullptr);
+    }
 }

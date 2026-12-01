@@ -109,6 +109,7 @@ namespace cb::pid
     inline constexpr const char* tuneRefCents = "tuneRefCents"; // manual reference offset (cents)
     inline constexpr const char* tuneAutoFix  = "tuneAutoFix";
     inline constexpr const char* tuneMidi     = "tuneMidi";     // Off / Scale (held notes) / Notes (latest note)
+    inline constexpr const char* echoThrow    = "echoThrow";    // momentary dub throw
     inline constexpr const char* limitOn      = "limitOn";      // FINAL true-peak limiter
     inline constexpr const char* limitCeiling = "limitCeiling"; // dBTP  // SMART TUNE: bounded self-adjusting assist
 }

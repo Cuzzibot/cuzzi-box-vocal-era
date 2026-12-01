@@ -176,7 +176,7 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
         }
 
     echo.process (fxIn.getArrayOfReadPointers(), nc, n, key.data(), echoBuf.getArrayOfWritePointers(),
-                  p.echo, p.echoMs, p.echoFeedback, p.echoLowCut, p.echoHighCut, p.echoWow, p.echoDuck, p.duckReleaseMs);
+                  p.echo, p.echoMs, p.echoFeedback, p.echoLowCut, p.echoHighCut, p.echoWow, p.echoDuck, p.duckReleaseMs, p.echoThrow);
     meters.echoDuckDb = std::min (meters.echoDuckDb, echo.takeDuckDb());
 
     for (int c = 0; c < nc; ++c)

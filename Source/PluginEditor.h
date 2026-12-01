@@ -113,6 +113,8 @@ private:
     juce::OwnedArray<juce::TextButton> eraKeys;
     juce::TextButton tuneKey { "TUNE" }, autoKey { "AUTO KEY" };
     juce::TextButton trackKey { "TRACK" };   // latching: low-latency TRACK mode
+    juce::TextButton throwKey { "THROW" }, tapKey { "TAP" }; // dub throw (momentary) + tap tempo
+    bool throwDown = false;
     juce::TextButton guideKey { "GUIDE" };   // latching: GUIDE mode (plain-words help + live tips)
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> trackAttachment;
     cb::ui::JewelButton powerLamp;
