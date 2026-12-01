@@ -29,6 +29,7 @@ VocalEraProcessor::VocalEraProcessor()
     raw.deessAuto = get (pid::deessAuto); raw.deessSens = get (pid::deessSens); raw.deessMode = get (pid::deessMode);
     raw.deessListen = get (pid::deessListen); raw.sProtect = get (pid::sProtect);
     raw.tuneAutoFix = get (pid::tuneAutoFix);
+    raw.limitOn = get (pid::limitOn); raw.limitCeiling = get (pid::limitCeiling);
     raw.resDepth = get (pid::resDepth); raw.resSpeed = get (pid::resSpeed); raw.resSharp = get (pid::resSharp);
     raw.compMode = get (pid::compMode); raw.compThresh = get (pid::compThresh); raw.compRatio = get (pid::compRatio);
     raw.compAttack = get (pid::compAttack); raw.compRelease = get (pid::compRelease);
@@ -220,6 +221,8 @@ void VocalEraProcessor::updateParams() noexcept
     p.mix = getP (raw.mix) * 0.01f;
     p.outputDb = getP (raw.output);
     p.bypass = getP (raw.bypass) > 0.5f;
+    p.limitOn = getP (raw.limitOn) > 0.5f;
+    p.limitCeilingDb = getP (raw.limitCeiling);
     applyEasyMacros (p);
     // SMART TUNE assist: bounded nudges on top of the user's TUNE settings
     if (p.tuneOn && getP (raw.tuneAutoFix) > 0.5f)
@@ -337,6 +340,7 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     hold (meters.deessGrDb, m.deessGrDb);
     hold (meters.deessUiDb, m.deessGrDb);
     hold (meters.compUiDb, m.compGrDb);
+    hold (meters.limGrDb, m.limGrDb);
     hold (meters.resCutDb, m.resCutDb);
     meters.rideDb.store (m.rideDb);
     meters.pitchIn.store (m.pitchIn);

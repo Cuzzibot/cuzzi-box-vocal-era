@@ -14,6 +14,7 @@
 #include "dsp/Space.h"
 #include "dsp/Width.h"
 #include "dsp/Rider.h"
+#include "dsp/Limiter.h"
 
 namespace cb
 {
@@ -25,6 +26,7 @@ struct ChainParams
     bool tuneOn = false; int tuneMask = 0xFFF; float tuneSpeed = 0.5f, tuneHumanize = 0.2f;
     int tuneRefMode = 0; float tuneRefCents = 0.0f; // 0 A440, 1 auto (from the singer), 2 manual
     int   mic = 0;      float micProx = 0.5f, micColor = 0.5f;
+    bool limitOn = true; float limitCeilingDb = -1.0f;
     float tame = 0.3f,  deessFreq = 6500.0f, deessRange = 10.0f, deessSens = 0.5f;
     bool deessAuto = true, deessNarrow = false, deessListen = false, sProtect = true;
     float smoothRes = 0.25f, resDepth = 8.0f, resSpeed = 0.5f, resSharp = 0.5f;
@@ -47,6 +49,7 @@ struct ChainMeters
     float pitchIn = -1.0f, pitchOut = -1.0f;   // MIDI note numbers, -1 = unvoiced
     float tuneRefCents = 0.0f, tuneAutoRefCents = 0.0f, tuneAutoRefConf = 0.0f;
     float echoDuckDb = 0.0f, spaceDuckDb = 0.0f; // return gain reduction (<= 0)
+    float limGrDb = 0.0f;                        // final limiter (>= 0)
 };
 
 // The whole Vocal Era signal path. Order (phase 1):
@@ -76,7 +79,8 @@ public:
 
 private:
     double sr = 44100.0;
-    int maxBlock = 512, numCh = 2, latency = 0, latencyFull = 0, latencyLow = 0;
+    int maxBlock = 512, numCh = 2, latency = 0, latencyFull = 0, latencyLow = 0, chainLatency = 0, chainFull = 0, chainLow = 0;
+    dsp::TruePeakLimiter limiter;
     bool trackMode = false;
 
     dsp::PitchSlot pitch;

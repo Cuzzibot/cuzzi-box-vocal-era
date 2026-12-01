@@ -107,7 +107,9 @@ namespace cb::pid
     inline constexpr const char* tuneHumanize = "tuneHumanize";
     inline constexpr const char* tuneRefMode  = "tuneRefMode";  // A440 / Auto / Manual
     inline constexpr const char* tuneRefCents = "tuneRefCents"; // manual reference offset (cents)
-    inline constexpr const char* tuneAutoFix  = "tuneAutoFix";  // SMART TUNE: bounded self-adjusting assist
+    inline constexpr const char* tuneAutoFix  = "tuneAutoFix";
+    inline constexpr const char* limitOn      = "limitOn";      // FINAL true-peak limiter
+    inline constexpr const char* limitCeiling = "limitCeiling"; // dBTP  // SMART TUNE: bounded self-adjusting assist
 }
 
 namespace cb

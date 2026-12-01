@@ -1025,6 +1025,59 @@ int main()
         CHECK (w0 == 0.0f, "SMART TUNE monitor ran with TUNE off");
     }
 
+    // 5m) FINAL true-peak limiter: inter-sample overs caught, transparent below the ceiling
+    {
+        const float fs = 48000.0f;
+        cb::dsp::TruePeakLimiter meter; meter.prepare (fs);
+        auto run = [&] (float gainDb, bool on, float ceiling, std::vector<float>& inOut)
+        {
+            VocalEraProcessor p;
+            p.prepareToPlay (fs, 256);
+            p.loadEra (2);
+            for (auto [id, v] : { std::pair { cb::pid::bypass, 1.0f }, std::pair { cb::pid::limitOn, on ? 1.0f : 0.0f },
+                                  std::pair { cb::pid::limitCeiling, ceiling }, std::pair { cb::pid::output, gainDb } })
+                setParam (p, id, v);
+            // bypassed chain = pure delay; switch bypass off so only Output gain + limiter act
+            setParam (p, cb::pid::bypass, 0.0f);
+            for (auto* id : { cb::pid::mix }) setParam (p, id, 0.0f); // MIX 0: dry only -> limiter sees dry * output gain
+            std::vector<float> out;
+            for (size_t pos = 0; pos + 256 <= inOut.size(); pos += 256)
+            {
+                juce::AudioBuffer<float> buf (2, 256);
+                for (int i = 0; i < 256; ++i) { buf.setSample (0, i, inOut[pos + (size_t) i]); buf.setSample (1, i, inOut[pos + (size_t) i]); }
+                juce::MidiBuffer m; p.processBlock (buf, m);
+                for (int i = 0; i < 256; ++i) out.push_back (buf.getSample (0, i));
+            }
+            return std::pair { out, p.getLatencySamples() };
+        };
+        // fs/4 sine at 45 deg phase: samples at 0.707 of the true peak (classic inter-sample over)
+        std::vector<float> x;
+        for (int i = 0; i < (int) fs * 2; ++i)
+        {
+            const float env = (i / 4800) % 2 == 0 ? 1.0f : 0.25f; // bursts
+            x.push_back (0.9f * env * std::sin (juce::MathConstants<float>::pi * 0.5f * (float) i + 0.785398f));
+        }
+        auto [hot, lat] = run (6.0f, true, -1.0f, x);
+        auto [hotOff, lat2] = run (6.0f, false, -1.0f, x);
+        juce::ignoreUnused (lat2);
+        const float tpOn = juce::Decibels::gainToDecibels (meter.truePeak (hot.data() + 4800, (int) hot.size() - 4800));
+        const float tpOff = juce::Decibels::gainToDecibels (meter.truePeak (hotOff.data() + 4800, (int) hotOff.size() - 4800));
+        float spOff = 0.0f; for (size_t i = 4800; i < hotOff.size(); ++i) spOff = std::max (spOff, std::abs (hotOff[i]));
+        std::cout << "LIMITER: +6 dB fs/4 bursts: true peak " << tpOff << " dBTP (sample peak " << juce::Decibels::gainToDecibels (spOff)
+                  << " dBFS) off -> " << tpOn << " dBTP on (ceiling -1); latency " << lat << " samples" << std::endl;
+        CHECK (tpOn < -0.85f, "LIMITER: true peak over the ceiling " << tpOn);
+        // transparency: quiet program unchanged (null vs limiter off)
+        std::vector<float> q;
+        juce::Random r (4);
+        for (int i = 0; i < (int) fs; ++i) q.push_back (0.1f * std::sin (0.05f * (float) i) + 0.02f * (r.nextFloat() - 0.5f));
+        auto [qOn, l1] = run (0.0f, true, -1.0f, q);
+        auto [qOff, l2] = run (0.0f, false, -1.0f, q);
+        juce::ignoreUnused (l1, l2);
+        float diff = 0.0f; for (size_t i = 0; i < qOn.size(); ++i) diff = std::max (diff, std::abs (qOn[i] - qOff[i]));
+        std::cout << "LIMITER: below ceiling, max difference vs off " << diff << std::endl;
+        CHECK (diff < 1.0e-6f, "LIMITER is not transparent below the ceiling");
+    }
+
     // 6) CPU
     {
         VocalEraProcessor p;

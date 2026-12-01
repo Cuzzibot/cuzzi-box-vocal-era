@@ -16,6 +16,8 @@ inline juce::String plainHelp (const juce::String& paramId, const juce::String& 
         { "drive",    "DRIVE: tape/tube warmth and grit. A little thickens, a lot distorts." },
         { "smooth",   "SMOOTH: evens out loud and quiet words (compression)." },
         { "tame",     "TAME: turns down harsh S and SH sounds (de-esser)." },
+        { "limitOn",    "LIMIT: a final true-peak limiter so the output never clips, even between samples." },
+        { "limitCeiling", "CEILING: the loudest the output may get (dB true peak). -1 is a safe default." },
         { "deessFreq",  "FREQ: where the S lives (used when AUTO is off). 4-10 kHz is typical." },
         { "deessRange", "RANGE: the most an S can be turned down." },
         { "deessAuto",  "AUTO: FREQ follows your S sounds by itself." },

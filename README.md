@@ -68,7 +68,7 @@ returns. **Next:** see the roadmap in `docs/ROADMAP.md`. Offline listening-test 
   the cents box, -50..+50 c, double-click = 0). AUTO needs a few seconds of
   sustained singing to settle.
 * **TRACK key** (bottom right, latching): low-latency mode for recording
-  through the plug-in. Reported latency drops from 774 samples (16.1 ms) to
+  through the plug-in. Reported latency drops from 850 samples (17.7 ms, incl. the 1.6 ms true-peak limiter lookahead) to
   236 samples (4.9 ms) at 48 kHz. TUNE switches to a short-window single-tap
   variant (notes below ~105 Hz pass uncorrected in TRACK), DRIVE uses 2x
   instead of 8x oversampling. Echo/reverb and all dynamics are unchanged
@@ -149,7 +149,7 @@ Bright Condenser, Phone. See `Source/dsp/MicModel.h`.
 * Parameter smoothing: per-sample gain smoothing, plus filter coefficients
   recomputed every 32 samples from smoothed (log-frequency) values.
 * Latency: 16 ms TUNE look-behind (768 samples @ 48 kHz) + oversampler and
-  width latency = 774 samples @ 48 kHz (16.1 ms), constant whether TUNE is on or off,
+  width + limiter latency = 850 samples @ 48 kHz (17.7 ms), constant whether TUNE is on or off,
   reported via `setLatencySamples`. TRACK mode: 4.83 ms TUNE + 2x DRIVE
   oversampler = 236 samples @ 48 kHz (4.9 ms). The dry path for Mix/Bypass is delayed to match, and
   the host-bypass path (`processBlockBypassed`) is delayed too.

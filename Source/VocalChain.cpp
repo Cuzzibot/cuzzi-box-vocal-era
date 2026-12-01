@@ -20,10 +20,15 @@ void VocalChain::prepare (double sampleRate, int maxBlockSize, int numChannels)
     echo.prepare (sr);
     space.prepare (sr);
     width.prepare (sr);
+    limiter.prepare (sr);
+    limiter.setLowLatency (trackMode);
 
-    latencyFull = pitch.getLatencySamples (false) + sat.getLatencySamples (false) + width.getLatencySamples();
-    latencyLow  = pitch.getLatencySamples (true)  + sat.getLatencySamples (true)  + width.getLatencySamples();
+    chainFull = pitch.getLatencySamples (false) + sat.getLatencySamples (false) + width.getLatencySamples();
+    chainLow  = pitch.getLatencySamples (true)  + sat.getLatencySamples (true)  + width.getLatencySamples();
+    latencyFull = chainFull + limiter.getLatencySamples (false);
+    latencyLow  = chainLow + limiter.getLatencySamples (true);
     latency = trackMode ? latencyLow : latencyFull;
+    chainLatency = trackMode ? chainLow : chainFull;
 
     for (auto& d : dryLine) d.resize (std::max (latencyFull, latencyLow) + 8);
     dryBuf.setSize (2, maxBlock, false, true, false);
@@ -47,13 +52,15 @@ void VocalChain::setTrackMode (bool track) noexcept
     trackMode = track;
     pitch.setLowLatency (track);
     sat.setLowLatency (track);
+    limiter.setLowLatency (track);
     latency = track ? latencyLow : latencyFull;
+    chainLatency = track ? chainLow : chainFull;
 }
 
 void VocalChain::reset()
 {
     pitch.reset(); rider.reset(); mic.reset(); deesser.reset(); res.reset(); comp.reset(); sat.reset();
-    tone.reset(); duckKey.reset(); echo.reset(); space.reset(); width.reset();
+    tone.reset(); duckKey.reset(); echo.reset(); space.reset(); width.reset(); limiter.reset();
     for (auto& d : dryLine) d.reset();
     preTune.reset();
     dryBuf.clear(); fxIn.clear(); echoBuf.clear();
@@ -86,7 +93,7 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
         for (int i = 0; i < n; ++i)
         {
             dryLine[(size_t) c].push (ch[c][i]);
-            d[i] = dryLine[(size_t) c].readInt (latency + 1);
+            d[i] = dryLine[(size_t) c].readInt (chainLatency + 1);
         }
     }
 
@@ -190,13 +197,22 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
     outSm.setTargetValue (juce::Decibels::decibelsToGain (p.outputDb));
     bypassSm.setTargetValue (p.bypass ? 1.0f : 0.0f);
     bool bad = false;
+    const float ceilG = juce::Decibels::decibelsToGain (p.limitCeilingDb);
     for (int i = 0; i < n; ++i)
     {
         const float m = mixSm.getNextValue(), g = outSm.getNextValue(), b = bypassSm.getNextValue();
+        float w[2], dr[2];
         for (int c = 0; c < nc; ++c)
         {
             const float dry = dryBuf.getSample (c, i);
-            const float wet = safetyCeiling ((dry + m * (ch[c][i] - dry)) * g);
+            w[c] = (dry + m * (ch[c][i] - dry)) * g;
+            dr[c] = dry;
+        }
+        limiter.processSample (w, dr, nc, p.limitOn, ceilG); // FINAL true-peak limiter (delays both)
+        for (int c = 0; c < nc; ++c)
+        {
+            const float dry = dr[c];
+            const float wet = safetyCeiling (w[c]);
             float y = wet + b * (dry - wet);
             if (! std::isfinite (y)) { bad = true; y = 0.0f; }
             ch[c][i] = y;
@@ -205,6 +221,7 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
     }
 
     meters.compGrDb = std::max (meters.compGrDb, comp.takeMaxGrDb());
+    meters.limGrDb = std::max (meters.limGrDb, limiter.takeMaxGrDb());
     meters.deessGrDb = std::max (meters.deessGrDb, deesser.takeMaxReductionDb());
     meters.resCutDb = std::max (meters.resCutDb, res.takeMaxCutDb());
 

@@ -51,7 +51,10 @@ high-impact first.
 - [ ] Tape echo: cleaner feedback path, saturation, wow/flutter voicing;
       THROW key (momentary send, tempo-synced, TAP tempo without host)
 - [ ] Compressor / Tame / Res voicings by ear
-- [ ] Final limiter with true-peak (inter-sample) protection
+- [x] FINAL true-peak limiter (4x interpolated peak, 1.5 ms lookahead in MIX,
+      zero-latency in TRACK), CEILING default -1 dBTP: +6 dB inter-sample-over
+      test +2.8 dBTP -> -1.0 dBTP; bit-identical below the ceiling. MIX latency
+      now 850 smp (17.7 ms); TRACK unchanged 236 smp (4.9 ms)
 - [ ] Clean low-cut + air shelf (exist; voicing pass)
 - [ ] Harmony stack (+3rd/+5th/octave, formant-safe) [cost: high]
 

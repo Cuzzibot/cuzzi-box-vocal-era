@@ -128,7 +128,7 @@ public:
                            deessGrDb { 0.0f }, resCutDb { 0.0f }, rideDb { 0.0f }, pitchIn { -1.0f }, pitchOut { -1.0f }, bpm { 120.0f }, echoMs { 375.0f },
                            tuneRefCents { 0.0f }, tuneAutoRefCents { 0.0f }, tuneAutoRefConf { 0.0f },
                            echoDuckDb { 0.0f }, spaceDuckDb { 0.0f }, // return ducking (<= 0 dB, GUI decays)
-                           deessUiDb { 0.0f }, compUiDb { 0.0f };     // detail-screen copies (>= 0 dB)
+                           deessUiDb { 0.0f }, compUiDb { 0.0f }, limGrDb { 0.0f };     // detail-screen copies (>= 0 dB)
         std::atomic<bool> hostHasTempo { false }, hostPlaying { false };
     } meters;
 
@@ -189,7 +189,7 @@ private:
             *dblDelay, *dblDetune, *widthMode, *widthLowCut,
             *ride, *rideTarget, *rideSpeed, *toneTilt,
             *tuneOn, *tuneSpeed, *tuneHumanize, *tuneRefMode, *tuneRefCents,
-            *trackMode, *tuneAutoFix, *duckRelease, *deessAuto, *deessSens, *deessMode, *deessListen, *sProtect, *easyClean, *easyWarm, *easyBig, *easySpace, *easyTune;
+            *trackMode, *tuneAutoFix, *limitOn, *limitCeiling, *duckRelease, *deessAuto, *deessSens, *deessMode, *deessListen, *sProtect, *easyClean, *easyWarm, *easyBig, *easySpace, *easyTune;
     } raw {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalEraProcessor)

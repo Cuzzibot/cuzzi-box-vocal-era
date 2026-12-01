@@ -30,6 +30,7 @@ AdvancedPanel::AdvancedPanel (juce::AudioProcessorValueTreeState& s) : apvts (s)
     addSection (1, "EQ 2",       { { eq2Freq, "FREQ" }, { eq2Gain, "GAIN" }, { eq2Q, "Q" } });
     addSection (1, "EQ 3",       { { eq3Freq, "FREQ" }, { eq3Gain, "GAIN" }, { eq3Q, "Q" } });
     addSection (1, "EQ 4",       { { eq4Freq, "FREQ" }, { eq4Gain, "GAIN" } });
+    addSection (1, "FINAL",      { { limitOn, "LIMIT" }, { limitCeiling, "CEILING" } });
 
     addSection (2, "ECHO",       { { echoSync, "SYNC" }, { echoNote, "NOTE" }, { echoTime, "TIME" }, { echoFeedback, "FDBK" },
                                    { echoLowCut, "LO CUT" }, { echoHighCut, "HI CUT" }, { echoWow, "WOW" }, { echoDuck, "DUCK" } });
