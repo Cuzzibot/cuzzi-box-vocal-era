@@ -642,7 +642,9 @@ void VocalEraEditor::resized()
     advanced.onClose = [this] { proc.triggerUiSound (UiSound::Tick); setAdvancedVisible (false); };
     advanced.onReport = [this] { exportDiagnostics(); };
     for (auto* c : getChildren())
-        if (c != &tooltips) c->setTransform (juce::AffineTransform::scale (s));
+        if (c != &tooltips && dynamic_cast<juce::ResizableCornerComponent*> (c) == nullptr
+            && dynamic_cast<juce::ResizableBorderComponent*> (c) == nullptr)
+            c->setTransform (juce::AffineTransform::scale (s));
 }
 
 void VocalEraEditor::renderBackground()
