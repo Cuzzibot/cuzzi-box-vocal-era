@@ -108,6 +108,7 @@ namespace cb::pid
     inline constexpr const char* tuneRefMode  = "tuneRefMode";  // A440 / Auto / Manual
     inline constexpr const char* tuneRefCents = "tuneRefCents"; // manual reference offset (cents)
     inline constexpr const char* tuneAutoFix  = "tuneAutoFix";
+    inline constexpr const char* tuneMidi     = "tuneMidi";     // Off / Scale (held notes) / Notes (latest note)
     inline constexpr const char* limitOn      = "limitOn";      // FINAL true-peak limiter
     inline constexpr const char* limitCeiling = "limitCeiling"; // dBTP  // SMART TUNE: bounded self-adjusting assist
 }
@@ -120,6 +121,7 @@ namespace cb
     juce::StringArray tuneKeyNames();
     juce::StringArray tuneScaleNames();
     juce::StringArray tuneRefModeNames();
+    juce::StringArray tuneMidiNames();
     int tuneScaleMask (int keyIndex, int scaleIndex); // 12-bit pitch-class mask (bit 0 = C)
     float echoNoteBeats (int index); // length of the note in quarter-note beats
 

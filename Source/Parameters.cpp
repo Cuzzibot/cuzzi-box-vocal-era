@@ -20,7 +20,12 @@ juce::StringArray tuneKeyNames()
 
 juce::StringArray tuneScaleNames()
 {
-    return { "Major", "Minor", "Harmonic Minor", "Major Pent", "Minor Pent", "Dorian", "Phrygian", "Chromatic" };
+    return { "Major", "Minor", "Harmonic Minor", "Major Pent", "Minor Pent", "Dorian", "Phrygian", "Chromatic", "Custom" };
+}
+
+juce::StringArray tuneMidiNames()
+{
+    return { "Off", "Scale", "Notes" };
 }
 
 juce::StringArray tuneRefModeNames()
@@ -211,6 +216,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         std::make_unique<APC> (id (pid::tuneRefMode), "Tune Reference", tuneRefModeNames(), 0),
         std::make_unique<APF> (id (pid::tuneRefCents), "Tune Ref Offset", juce::NormalisableRange<float> (-50.0f, 50.0f, 0.1f), 0.0f, withUnit ("ct")),
         std::make_unique<APB> (id (pid::tuneAutoFix), "Tune Auto-Fix", true),
+        std::make_unique<APC> (id (pid::tuneMidi), "Tune MIDI", tuneMidiNames(), 2),
         std::make_unique<APB> (id (pid::limitOn), "Limiter", true),
         std::make_unique<APF> (id (pid::limitCeiling), "Limiter Ceiling", juce::NormalisableRange<float> (-12.0f, 0.0f, 0.1f), -1.0f, withUnit ("dBTP")));
 

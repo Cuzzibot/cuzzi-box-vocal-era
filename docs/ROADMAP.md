@@ -45,8 +45,11 @@ high-impact first.
       indicator on the TUNE screen; FIX MY TUNE (listen to this take: key,
       reference, speed, humanize) with UNDO. Synthetic: wrong key -> fixed,
       33 -> 6 ct held-note error; sung E in G minor kept
-- [~] Tune: breath/consonant handling (breath guard), smoother retune (glide) done; still to do:, less robotic at soft
-      settings; MIDI note input + custom scale editor
+- [x] Tune: breath/consonant handling (breath guard), smoother retune (glide);, less robotic at soft
+      MIDI note input (SCALE = held notes are the scale, NOTES = the held note;
+      445 Hz + held A#4 -> 69.998, C-E-G held -> 66.991) and a Custom scale
+      (tap the keyboard; saved with the session). AU is now a music effect (aumf)
+      so it can take MIDI
 - [ ] Reverb: denser, modulated plate / spring / room
 - [ ] Tape echo: cleaner feedback path, saturation, wow/flutter voicing;
       THROW key (momentary send, tempo-synced, TAP tempo without host)

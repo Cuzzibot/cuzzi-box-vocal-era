@@ -16,6 +16,8 @@ inline juce::String plainHelp (const juce::String& paramId, const juce::String& 
         { "drive",    "DRIVE: tape/tube warmth and grit. A little thickens, a lot distorts." },
         { "smooth",   "SMOOTH: evens out loud and quiet words (compression)." },
         { "tame",     "TAME: turns down harsh S and SH sounds (de-esser)." },
+        { "tuneMidi",   "MIDI: play notes into the plug-in. SCALE = held notes become the scale, NOTES = sing exactly the note you hold." },
+        { "tuneAutoFix","AUTO-FIX: fixes warble, robotic steps and tuned breaths by itself, within safe limits." },
         { "limitOn",    "LIMIT: a final true-peak limiter so the output never clips, even between samples." },
         { "limitCeiling", "CEILING: the loudest the output may get (dB true peak). -1 is a safe default." },
         { "deessFreq",  "FREQ: where the S lives (used when AUTO is off). 4-10 kHz is typical." },

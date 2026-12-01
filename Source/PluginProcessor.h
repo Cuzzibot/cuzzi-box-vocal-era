@@ -27,7 +27,7 @@ public:
     bool hasEditor() const override { return true; }
 
     const juce::String getName() const override { return "Cuzzi Box Vocal Era"; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return true; } // TUNE: MIDI notes set the target / scale
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 10.0; }
@@ -60,6 +60,9 @@ public:
 
     // Tune note mask (12 bits, bit 0 = C) - stored with the session. Message thread.
     int getTuneNoteMask() const;
+    int getCustomNotes() const;          // the user's own scale (Custom)
+    void setCustomNotes (int mask);
+    int getMidiMask() const noexcept { return midiMaskAtomic.load(); } // 0 = no MIDI notes held
     void setTuneNoteMask (int mask);
 
     // AUTO KEY (message thread). Listens to the sidechain bus (the beat); with no
@@ -143,7 +146,10 @@ private:
     int keyCandidateIndex = -1, keyVersion = 0;
     cb::dsp::UiSounds uiSounds;
     std::atomic<bool> uiSoundsEnabled { true };
-    std::atomic<int> tuneMaskAtomic { 0xFFF };
+    std::atomic<int> tuneMaskAtomic { 0xFFF }, midiMaskAtomic { 0 };
+    std::array<bool, 128> midiHeld {};
+    int midiLast = -1;
+    void handleMidi (const juce::MidiBuffer&) noexcept;
     std::unique_ptr<juce::PropertiesFile> globalSettings;
     cb::ChainParams params;
     std::atomic<int> currentEra { 2 };
@@ -189,7 +195,7 @@ private:
             *dblDelay, *dblDetune, *widthMode, *widthLowCut,
             *ride, *rideTarget, *rideSpeed, *toneTilt,
             *tuneOn, *tuneSpeed, *tuneHumanize, *tuneRefMode, *tuneRefCents,
-            *trackMode, *tuneAutoFix, *limitOn, *limitCeiling, *duckRelease, *deessAuto, *deessSens, *deessMode, *deessListen, *sProtect, *easyClean, *easyWarm, *easyBig, *easySpace, *easyTune;
+            *trackMode, *tuneAutoFix, *tuneMidi, *limitOn, *limitCeiling, *duckRelease, *deessAuto, *deessSens, *deessMode, *deessListen, *sProtect, *easyClean, *easyWarm, *easyBig, *easySpace, *easyTune;
     } raw {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalEraProcessor)

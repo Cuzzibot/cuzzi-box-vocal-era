@@ -28,7 +28,7 @@ VocalEraProcessor::VocalEraProcessor()
     raw.deessFreq = get (pid::deessFreq); raw.deessRange = get (pid::deessRange);
     raw.deessAuto = get (pid::deessAuto); raw.deessSens = get (pid::deessSens); raw.deessMode = get (pid::deessMode);
     raw.deessListen = get (pid::deessListen); raw.sProtect = get (pid::sProtect);
-    raw.tuneAutoFix = get (pid::tuneAutoFix);
+    raw.tuneAutoFix = get (pid::tuneAutoFix); raw.tuneMidi = get (pid::tuneMidi);
     raw.limitOn = get (pid::limitOn); raw.limitCeiling = get (pid::limitCeiling);
     raw.resDepth = get (pid::resDepth); raw.resSpeed = get (pid::resSpeed); raw.resSharp = get (pid::resSharp);
     raw.compMode = get (pid::compMode); raw.compThresh = get (pid::compThresh); raw.compRatio = get (pid::compRatio);
@@ -275,7 +275,7 @@ void VocalEraProcessor::applyEasyMacros (cb::ChainParams& p) const noexcept
     }
 }
 
-void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     const int numIn = getTotalNumInputChannels();
@@ -284,6 +284,8 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         buffer.clear (c, 0, buffer.getNumSamples());
 
     updateParams();
+    handleMidi (midi);
+    if (const int mm = midiMaskAtomic.load (std::memory_order_relaxed); mm != 0) params.tuneMask = mm;
 
     // AUTO KEY feed (only while listening): sidechain if it carries signal, else the vocal
     if (keyDetector.isListening())
@@ -780,4 +782,36 @@ juce::String VocalEraProcessor::autoFixStatus() const
     if (st.voicedSec > 1.0f) t << "  " << juce::roundToInt (st.inputCents) << "C > " << juce::roundToInt (st.residualCents) << "C";
     t << (bits.isEmpty() ? juce::String ("  OK") : "  " + bits.joinIntoString (" / "));
     return t;
+}
+
+//==============================================================================
+// TUNE MIDI: held notes become the scale (Scale) or the latest held note is
+// the only target (Notes). Audio thread, no allocation.
+void VocalEraProcessor::handleMidi (const juce::MidiBuffer& midi) noexcept
+{
+    const int mode = juce::roundToInt (getP (raw.tuneMidi));
+    for (const auto meta : midi)
+    {
+        const auto m = meta.getMessage();
+        if (m.isNoteOn()) { midiHeld[(size_t) m.getNoteNumber()] = true; midiLast = m.getNoteNumber(); }
+        else if (m.isNoteOff()) { midiHeld[(size_t) m.getNoteNumber()] = false; if (midiLast == m.getNoteNumber()) midiLast = -1; }
+        else if (m.isAllNotesOff() || m.isAllSoundOff()) { midiHeld.fill (false); midiLast = -1; }
+    }
+    int held = 0, newest = midiLast;
+    for (int n = 0; n < 128; ++n)
+        if (midiHeld[(size_t) n]) { held |= 1 << (n % 12); if (newest < 0) newest = n; }
+    int mask = 0;
+    if (mode == 1) mask = held;
+    else if (mode == 2 && newest >= 0) mask = 1 << (newest % 12);
+    midiMaskAtomic.store (mask, std::memory_order_relaxed);
+}
+
+int VocalEraProcessor::getCustomNotes() const
+{
+    return (int) apvts.state.getProperty ("customNotes", tuneScaleMask (0, 1)) & 0xFFF;
+}
+
+void VocalEraProcessor::setCustomNotes (int mask)
+{
+    apvts.state.setProperty ("customNotes", mask & 0xFFF, nullptr);
 }

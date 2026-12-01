@@ -343,7 +343,18 @@ TuneScreen::TuneScreen (VocalEraProcessor& p) : proc (p)
     histOut.fill (-1.0f);
     setOpaque (true);
     keyboard.getMask = [this] { return proc.getTuneNoteMask(); };
-    keyboard.setMask = [this] (int m) { proc.setTuneNoteMask (m); };
+    keyboard.setMask = [this] (int m)
+    {
+        // tapping notes = the scale editor: it becomes the Custom scale
+        proc.setTuneNoteMask (m);
+        proc.setCustomNotes (m);
+        if (scaleBox.getSelectedItemIndex() != 8)
+        {
+            syncingCombos = true;
+            scaleBox.setSelectedItemIndex (8, juce::sendNotificationSync);
+            syncingCombos = false;
+        }
+    };
     keyboard.onTap = [this] { if (onTick) onTick(); };
     addAndMakeVisible (keyboard);
 
@@ -356,7 +367,8 @@ TuneScreen::TuneScreen (VocalEraProcessor& p) : proc (p)
     auto applyScale = [this]
     {
         if (syncingCombos) return;
-        proc.setTuneNoteMask (tuneScaleMask (keyBox.getSelectedItemIndex(), scaleBox.getSelectedItemIndex()));
+        const int sc = scaleBox.getSelectedItemIndex();
+        proc.setTuneNoteMask (sc == 8 ? proc.getCustomNotes() : tuneScaleMask (keyBox.getSelectedItemIndex(), sc));
         keyboard.repaint();
     };
     keyBox.onChange = applyScale;
@@ -632,7 +644,8 @@ void TuneScreen::paint (juce::Graphics& g)
     static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
     const int cn = (int) std::lround (centreNote);
     g.drawText (juce::String ("LIVE PITCH   ") + names[((cn % 12) + 12) % 12] + juce::String (cn / 12 - 1)
-                    + (proc.apvts.getRawParameterValue (pid::tuneOn)->load() > 0.5f ? "" : "   (TUNE OFF)"),
+                    + (proc.apvts.getRawParameterValue (pid::tuneOn)->load() > 0.5f ? "" : "   (TUNE OFF)")
+                    + (proc.getMidiMask() != 0 ? "   MIDI" : ""),
                 ga.reduced (6.0f, 2.0f), juce::Justification::topLeft, false);
 
     // auto key status

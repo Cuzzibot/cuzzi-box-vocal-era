@@ -89,7 +89,7 @@ jobs:
           cp -R "${{ steps.art.outputs.dir }}/AU/${{ env.PLUGIN_NAME }}.component" ~/Library/Audio/Plug-Ins/Components/
           killall -9 AudioComponentRegistrar || true
           auval -a | grep -i "Cuzzi" || true
-          auval -strict -v aufx CbVe Czbx
+          auval -strict -v aumf CbVe Czbx
 
       - name: pluginval (Windows)
         if: runner.os == 'Windows'

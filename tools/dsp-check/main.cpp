@@ -1078,6 +1078,49 @@ int main()
         CHECK (diff < 1.0e-6f, "LIMITER is not transparent below the ceiling");
     }
 
+    // 5n) TUNE MIDI: Notes mode snaps to the held note, Scale mode uses the held notes as the scale
+    {
+        const float fs = 48000.0f;
+        auto runMidi = [&] (int mode, std::initializer_list<int> notes)
+        {
+            VocalEraProcessor p;
+            p.prepareToPlay (fs, 256);
+            p.loadEra (2);
+            for (auto [id, v] : { std::pair { cb::pid::echo, 0.0f }, std::pair { cb::pid::space, 0.0f }, std::pair { cb::pid::width, 0.0f },
+                                  std::pair { cb::pid::tuneOn, 1.0f }, std::pair { cb::pid::tuneSpeed, 100.0f }, std::pair { cb::pid::tuneHumanize, 0.0f },
+                                  std::pair { cb::pid::tuneMidi, (float) mode }, std::pair { cb::pid::tuneScale, 7.0f } })
+                setParam (p, id, v);
+            p.setTuneNoteMask (0xFFF);
+            std::vector<float> out;
+            for (int b = 0; b < 500; ++b)
+            {
+                juce::AudioBuffer<float> buf (2, 256);
+                for (int i = 0; i < 256; ++i)
+                {
+                    const float t = (float) (b * 256 + i) / fs;
+                    const float v = 0.3f * std::sin (2.0f * juce::MathConstants<float>::pi * 445.0f * t) + 0.1f * std::sin (2.0f * juce::MathConstants<float>::pi * 890.0f * t);
+                    buf.setSample (0, i, v); buf.setSample (1, i, v);
+                }
+                juce::MidiBuffer m;
+                if (b == 10) for (int nn : notes) m.addEvent (juce::MidiMessage::noteOn (1, nn, (juce::uint8) 100), 0);
+                p.processBlock (buf, m);
+                if (b > 200) for (int i = 0; i < 256; i += 4) out.push_back (buf.getSample (0, i));
+            }
+            cb::dsp::SmartTune ev; ev.prepare (12000.0f);
+            auto pt = ev.trackPitch (out.data(), (int) out.size());
+            std::vector<float> v; for (float x : pt) if (x > 0.0f) v.push_back (x);
+            if (v.empty()) return -1.0f;
+            std::nth_element (v.begin(), v.begin() + (long) v.size() / 2, v.end());
+            return v[v.size() / 2];
+        };
+        const float none = runMidi (2, {}), notes = runMidi (2, { 70 }), scale = runMidi (1, { 60, 64, 67 });
+        std::cout << "TUNE MIDI: 445 Hz sung, chromatic: no MIDI -> MIDI " << none << "; NOTES A#4 held -> " << notes
+                  << "; SCALE C-E-G held -> " << scale << std::endl;
+        CHECK (std::abs (none - 69.0f) < 0.1f, "TUNE MIDI: no-MIDI case wrong");
+        CHECK (std::abs (notes - 70.0f) < 0.1f, "TUNE MIDI: Notes mode did not snap to the held note");
+        CHECK (std::abs (scale - 67.0f) < 0.1f, "TUNE MIDI: Scale mode did not use the held notes");
+    }
+
     // 6) CPU
     {
         VocalEraProcessor p;
