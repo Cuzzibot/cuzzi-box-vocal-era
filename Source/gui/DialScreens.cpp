@@ -365,6 +365,25 @@ TuneScreen::TuneScreen (VocalEraProcessor& p) : proc (p)
     tuneOn.setColour (juce::ToggleButton::textColourId, green);
     addAndMakeVisible (tuneOn);
     onAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, pid::tuneOn, tuneOn);
+    autoFix.setColour (juce::ToggleButton::textColourId, green);
+    autoFix.setTooltip ("AUTO-FIX: watches the tuned voice and gently fixes warble, robotic steps, flip-flopping notes and tuned breaths (within limits)");
+    addAndMakeVisible (autoFix);
+    fixAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, pid::tuneAutoFix, autoFix);
+    fixBtn.text = "FIX MY TUNE";
+    fixBtn.setTooltip ("Play or sing a few lines: it listens to this take, then sets key, reference, speed and humanize for you");
+    fixBtn.onClick = [this]
+    {
+        if (proc.isTuneFixing()) return;
+        proc.startTuneFix();
+        fixStatus = {};
+        if (onTick) onTick();
+        if (! isTimerRunning()) startTimerHz (30);
+    };
+    addAndMakeVisible (fixBtn);
+    fixUndo.text = "UNDO";
+    fixUndo.setTooltip ("Put TUNE back the way it was before FIX MY TUNE");
+    fixUndo.onClick = [this] { proc.undoTuneFix(); fixStatus = "TUNE RESTORED"; fixShownAt = juce::Time::getMillisecondCounterHiRes(); refreshChips(); };
+    addChildComponent (fixUndo);
 
     setupSmallKnob (speed, proc.apvts.getParameter (pid::tuneSpeed));
     setupSmallKnob (humanize, proc.apvts.getParameter (pid::tuneHumanize));
@@ -432,7 +451,8 @@ void TuneScreen::resized()
     top.removeFromLeft (6);
     scaleBox.setBounds (top.removeFromLeft (124));
     top.removeFromLeft (10);
-    tuneOn.setBounds (top.removeFromLeft (92));
+    tuneOn.setBounds (top.removeFromLeft (84));
+    autoFix.setBounds (top.removeFromLeft (88));
     r.removeFromTop (6);
 
     auto knobs = r.removeFromRight (120);
@@ -442,6 +462,12 @@ void TuneScreen::resized()
     refRow.removeFromLeft (3);
     refCents.setBounds (refRow);
     knobs.removeFromTop (2);
+    {
+        auto fixRow = knobs.removeFromBottom (16);
+        knobs.removeFromBottom (3);
+        if (proc.canUndoTuneFix()) { fixUndo.setBounds (fixRow.removeFromRight (36)); fixRow.removeFromRight (3); }
+        fixBtn.setBounds (fixRow);
+    }
     auto kRow = knobs.withTrimmedBottom (13);
     speed.setBounds (kRow.removeFromLeft (60).reduced (1, 2));
     humanize.setBounds (kRow.reduced (1, 2));
@@ -516,6 +542,20 @@ void TuneScreen::timerCallback()
         keyboard.repaint();
     }
     if (seenKeyVersion != proc.keyResultVersion()) refreshChips();
+    {
+        const bool fixing = proc.isTuneFixing();
+        if (wasFixing && ! fixing)
+        {
+            fixStatus = proc.tuneFixSummary();
+            fixShownAt = now;
+            keyboard.repaint();
+        }
+        wasFixing = fixing;
+        fixBtn.selected = fixing;
+        fixBtn.text = fixing ? "LISTENING " + juce::String (juce::roundToInt (proc.tuneFixProgress() * 100.0f)) + "%" : juce::String ("FIX MY TUNE");
+        fixBtn.repaint();
+        if (fixUndo.isVisible() != proc.canUndoTuneFix()) { fixUndo.setVisible (proc.canUndoTuneFix()); resized(); }
+    }
     refCents.repaint();
     repaint (graphArea);
     if (now - shownAt < 600.0) repaint();
@@ -532,6 +572,7 @@ void TuneScreen::paint (juce::Graphics& g)
 
     // knob labels
     auto knobs = getLocalBounds().reduced (12, 8).withTrimmedTop (26).removeFromRight (120);
+    knobs.removeFromBottom (19); // FIX MY TUNE row
     auto labels = knobs.removeFromBottom (13);
     g.setFont (font (11.0f));
     g.setColour (green.withAlpha (0.85f));
@@ -572,6 +613,20 @@ void TuneScreen::paint (juce::Graphics& g)
     };
     trace (histIn, greenDim.brighter (0.4f), 1.2f);
     trace (histOut, green, 1.6f);
+    {
+        // SMART TUNE line: FIX MY TUNE progress / result, else the AUTO-FIX indicator
+        juce::String line;
+        juce::Colour col = amber;
+        if (proc.isTuneFixing()) line = "LISTENING TO THIS TAKE... KEEP SINGING";
+        else if (fixStatus.isNotEmpty() && juce::Time::getMillisecondCounterHiRes() - fixShownAt < 8000.0) line = fixStatus;
+        else { line = proc.autoFixStatus(); col = proc.getSmartTune().getFlags() != 0 ? amber : green.withAlpha (0.7f); }
+        if (line.isNotEmpty())
+        {
+            g.setFont (font (10.5f));
+            g.setColour (col);
+            g.drawText (line, ga.reduced (6.0f, 2.0f).withTrimmedTop (13.0f), juce::Justification::topLeft, false);
+        }
+    }
     g.setFont (font (10.5f));
     g.setColour (green.withAlpha (0.6f));
     static const char* names[12] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };

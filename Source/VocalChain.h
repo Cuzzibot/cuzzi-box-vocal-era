@@ -60,6 +60,8 @@ public:
     void prepare (double sampleRate, int maxBlockSize, int numChannels);
     void reset();
     int getLatencySamples() const noexcept { return latency; }
+    dsp::PitchSlot& getPitch() noexcept { return pitch; }
+    const dsp::PitchSlot& getPitch() const noexcept { return pitch; }
     int getLatencySamples (bool track) const noexcept { return track ? latencyLow : latencyFull; }
     int getMaxLatencySamples() const noexcept { return std::max (latencyLow, latencyFull); }
     // TRACK (low-latency) mode: TUNE uses its 4.5 ms variant and DRIVE 2x

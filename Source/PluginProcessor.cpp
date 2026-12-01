@@ -28,6 +28,7 @@ VocalEraProcessor::VocalEraProcessor()
     raw.deessFreq = get (pid::deessFreq); raw.deessRange = get (pid::deessRange);
     raw.deessAuto = get (pid::deessAuto); raw.deessSens = get (pid::deessSens); raw.deessMode = get (pid::deessMode);
     raw.deessListen = get (pid::deessListen); raw.sProtect = get (pid::sProtect);
+    raw.tuneAutoFix = get (pid::tuneAutoFix);
     raw.resDepth = get (pid::resDepth); raw.resSpeed = get (pid::resSpeed); raw.resSharp = get (pid::resSharp);
     raw.compMode = get (pid::compMode); raw.compThresh = get (pid::compThresh); raw.compRatio = get (pid::compRatio);
     raw.compAttack = get (pid::compAttack); raw.compRelease = get (pid::compRelease);
@@ -70,6 +71,12 @@ VocalEraProcessor::VocalEraProcessor()
     // open on the 90s R&B era so the first sound is a finished chain
     applyEra (apvts, currentEra.load());
     apvts.state.setProperty ("era", currentEra.load(), nullptr);
+    startTimerHz (20); // SMART TUNE monitor (message thread)
+}
+
+VocalEraProcessor::~VocalEraProcessor()
+{
+    stopTimer();
 }
 
 bool VocalEraProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -100,6 +107,9 @@ void VocalEraProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     uiSounds.prepare (sampleRate);
     keyDetector.prepare (sampleRate);
     analyzer.prepare (sampleRate);
+    smartReady.store (false);
+    smartTune.prepare (chain.getPitch().getTapRate());
+    smartReady.store (true);
     sibHp.set (cb::dsp::FType::HighPass, sampleRate, 5000.0, 0.707);
     sibHp.reset();
     sibE = allE = rmsE = peakHold = 0.0f;
@@ -211,6 +221,16 @@ void VocalEraProcessor::updateParams() noexcept
     p.outputDb = getP (raw.output);
     p.bypass = getP (raw.bypass) > 0.5f;
     applyEasyMacros (p);
+    // SMART TUNE assist: bounded nudges on top of the user's TUNE settings
+    if (p.tuneOn && getP (raw.tuneAutoFix) > 0.5f)
+    {
+        p.tuneSpeed = juce::jlimit (0.0f, 1.0f, p.tuneSpeed + asSpeed.load (std::memory_order_relaxed));
+        p.tuneHumanize = juce::jlimit (0.0f, 1.0f, p.tuneHumanize + asHuman.load (std::memory_order_relaxed));
+        chain.getPitch().setAssist (asHyst.load (std::memory_order_relaxed), asTrans.load (std::memory_order_relaxed),
+                                    asBreath.load (std::memory_order_relaxed), asMask.load (std::memory_order_relaxed));
+    }
+    else
+        chain.getPitch().setAssist (0.62f, 0.0f, false, 0);
 }
 
 // EASY macros: plain-language offsets on top of whatever the era / Advanced
@@ -639,4 +659,121 @@ void VocalEraProcessor::cycleKeyCandidate()
 {
     const int n = (int) keyResult.candidates.size();
     if (n > 0) applyKeyCandidate ((keyCandidateIndex + 1) % n);
+}
+
+//==============================================================================
+// SMART TUNE / AUTO-FIX
+void VocalEraProcessor::timerCallback() { smartTuneTick(); }
+
+void VocalEraProcessor::setParamValue (const char* id, float value)
+{
+    if (auto* prm = apvts.getParameter (id))
+    {
+        prm->beginChangeGesture();
+        prm->setValueNotifyingHost (prm->convertTo0to1 (value));
+        prm->endChangeGesture();
+    }
+}
+
+void VocalEraProcessor::smartTuneTick()
+{
+    if (! smartReady.load()) return;
+    auto& pitch = chain.getPitch();
+    const bool tuneOnNow = params.tuneOn;
+    const bool fixOn = apvts.getRawParameterValue (pid::tuneAutoFix)->load() > 0.5f;
+    pitch.setTapEnabled (tuneOnNow || smartTune.isCollecting());
+    smartTune.setGrid (getTuneNoteMask(), pitch.getReferenceCents() * 0.01f);
+    smartTune.pull (pitch);
+    if (++smartTicks >= 20) // once a second
+    {
+        smartTicks = 0;
+        smartTune.update (fixOn && tuneOnNow);
+        const auto& a = smartTune.getAssist();
+        asSpeed.store (a.speedTrim); asHuman.store (a.humanTrim); asHyst.store (a.hysteresis);
+        asTrans.store (a.transMs); asBreath.store (a.breathGuard); asMask.store (a.extraMask);
+    }
+    if (smartTune.isCollecting() && tuneFixProgress() >= 1.0f)
+        finishTuneFix();
+}
+
+void VocalEraProcessor::startTuneFix()
+{
+    smartTune.beginTake();
+    chain.getPitch().setTapEnabled (true);
+}
+
+float VocalEraProcessor::tuneFixProgress() const noexcept
+{
+    if (! smartTune.isCollecting()) return 0.0f;
+    // done after 8 s of singing, or 25 s in any case
+    return juce::jlimit (0.0f, 1.0f, juce::jmax (smartTune.takeVoicedSec() / 8.0f, smartTune.takeSec() / 25.0f));
+}
+
+const cb::dsp::SmartTune::TakeResult& VocalEraProcessor::finishTuneFix()
+{
+    lastTuneFix = smartTune.finishTake();
+    const auto& r = lastTuneFix;
+    if (! r.ok) return lastTuneFix;
+    preTuneFixState = apvts.copyState();
+    preTuneFixMask = getTuneNoteMask();
+    setParamValue (pid::tuneOn, 1.0f);
+    setParamValue (pid::tuneKey, (float) r.key);
+    setParamValue (pid::tuneScale, (float) r.scale);
+    setTuneNoteMask (tuneScaleMask (r.key, r.scale));
+    // the singer's own reference when they are clearly off A440
+    setParamValue (pid::tuneRefMode, (std::abs (r.refCents) > 10.0f && r.refConf > 0.15f) ? 1.0f : 0.0f);
+    setParamValue (pid::tuneSpeed, r.speed01 * 100.0f);
+    setParamValue (pid::tuneHumanize, r.human01 * 100.0f);
+    setParamValue (pid::tuneAutoFix, 1.0f);
+    setParamValue (pid::easyTune, 0.0f); // the real TUNE controls now carry the setting
+    return lastTuneFix;
+}
+
+void VocalEraProcessor::undoTuneFix()
+{
+    if (! preTuneFixState.isValid()) return;
+    for (auto* p : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
+        {
+            auto child = preTuneFixState.getChildWithProperty ("id", rp->getParameterID());
+            if (child.isValid())
+            {
+                rp->beginChangeGesture();
+                rp->setValueNotifyingHost (rp->convertTo0to1 ((float) child.getProperty ("value")));
+                rp->endChangeGesture();
+            }
+        }
+    setTuneNoteMask (preTuneFixMask);
+    preTuneFixState = {};
+}
+
+juce::String VocalEraProcessor::tuneFixSummary() const
+{
+    const auto& r = lastTuneFix;
+    if (! r.ok) return "NOT ENOUGH SINGING - SING A FEW LINES AND TRY AGAIN";
+    juce::String t;
+    t << tuneKeyNames()[r.key] << (r.scale == 0 ? " MAJ" : " MIN");
+    if (std::abs (r.refCents) > 10.0f && r.refConf > 0.15f) t << "  REF " << (r.refCents >= 0 ? "+" : "") << juce::roundToInt (r.refCents) << "C";
+    t << "  SPEED " << juce::roundToInt (r.speed01 * 100.0f) << "  HUMAN " << juce::roundToInt (r.human01 * 100.0f);
+    t << "  (YOU WERE " << juce::roundToInt (r.medianOffCents) << "C OFF)";
+    return t;
+}
+
+juce::String VocalEraProcessor::autoFixStatus() const
+{
+    if (apvts.getRawParameterValue (pid::tuneAutoFix)->load() < 0.5f || ! params.tuneOn) return {};
+    const int f = smartTune.getFlags();
+    const auto& st = smartTune.getStats();
+    juce::StringArray bits;
+    using ST = cb::dsp::SmartTune;
+    if (f & ST::kGlide) bits.add ("SMOOTHER STEPS");
+    if (f & (ST::kSlower | ST::kHuman)) bits.add ("LESS WARBLE");
+    if (f & ST::kSticky) bits.add ("STEADIER NOTES");
+    if (f & ST::kBreath) bits.add ("BREATHS NATURAL");
+    if (f & ST::kScale) bits.add ("KEEPING YOUR NOTES");
+    if (f & ST::kFaster) bits.add ("TIGHTER");
+    juce::String t = "AUTO-FIX";
+    if (st.voicedSec > 1.0f) t << "  " << juce::roundToInt (st.inputCents) << "C > " << juce::roundToInt (st.residualCents) << "C";
+    t << (bits.isEmpty() ? juce::String ("  OK") : "  " + bits.joinIntoString (" / "));
+    return t;
 }

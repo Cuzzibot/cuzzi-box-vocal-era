@@ -123,10 +123,14 @@ private:
     VocalEraProcessor& proc;
     GlowKeyboard keyboard;
     juce::ComboBox keyBox, scaleBox;
-    juce::ToggleButton tuneOn { "TUNE ON" };
+    juce::ToggleButton tuneOn { "TUNE ON" }, autoFix { "AUTO-FIX" };
+    KeyChip fixBtn, fixUndo;
+    juce::String fixStatus;
+    double fixShownAt = 0.0;
+    bool wasFixing = false;
     juce::Slider speed, humanize;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> keyAtt, scaleAtt;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onAtt, fixAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> speedAtt, humAtt;
     juce::ComboBox refBox;
     RefCents refCents { proc };

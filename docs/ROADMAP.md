@@ -32,14 +32,20 @@ high-impact first.
       Trap, "Ike sound"); artist names stay internal style references only
 
 ## Milestone 3: core sound upgrades
-- [ ] De-esser v2: sibilance event detector (4-10 kHz vs broadband, adaptive,
-      voicing-aware), split-band dynamic EQ, lookahead in MIX only; FREQ
-      auto/manual, RANGE, SENSITIVITY, WIDE/NARROW, LISTEN, GR meter;
-      S-protect on echo/reverb sends
-- [ ] Smart Tune / AUTO-FIX: monitors residual error, wrong-degree snaps,
-      warble, robotic steps; adjusts speed/humanize/scale within limits with
-      a visible indicator; "listen to this take and fix my tune" button
-- [ ] Tune: breath/consonant handling, smoother retune, less robotic at soft
+- [x] De-esser v2: sibilance event detector (4 kHz+ vs 200 Hz-3 kHz body,
+      adaptive baseline, voicing-aware), split-band reduction; ~2 ms lookahead
+      in BOTH modes at zero added latency (key read from the pre-TUNE signal);
+      AUTO FREQ, RANGE, SENS, WIDE/NARROW, LISTEN, S GR meter, S-PROTECT on the
+      echo/reverb sends. Synthetic test: S band -3.7/-5.9/-6.8 dB at TAME
+      30/60/100 %, vowel body change < 0.001 dB; S-protect -1.4 dB in the return
+- [x] Smart Tune / AUTO-FIX: message-thread monitor (decimated tap, YIN on
+      dry + tuned) for residual error, warble, robotic steps, flip-flops,
+      wrong-degree snaps, tuned breaths; bounded nudges (speed, humanize,
+      hysteresis, transition glide, breath guard, up to 2 kept notes) with an
+      indicator on the TUNE screen; FIX MY TUNE (listen to this take: key,
+      reference, speed, humanize) with UNDO. Synthetic: wrong key -> fixed,
+      33 -> 6 ct held-note error; sung E in G minor kept
+- [~] Tune: breath/consonant handling (breath guard), smoother retune (glide) done; still to do:, less robotic at soft
       settings; MIDI note input + custom scale editor
 - [ ] Reverb: denser, modulated plate / spring / room
 - [ ] Tape echo: cleaner feedback path, saturation, wow/flutter voicing;

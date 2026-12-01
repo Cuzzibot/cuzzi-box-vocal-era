@@ -876,6 +876,155 @@ int main()
         CHECK (wetS (wetP) < wetS (wetN) - 1.0f, "S-protect has no effect");
     }
 
+    // 5l) SMART TUNE / AUTO-FIX + FIX MY TUNE on a detuned synthetic vocal
+    {
+        const float fs = 48000.0f;
+        float meanOff = 0.0f;
+        auto makeTake = [&] (bool withE, unsigned seed)
+        {
+            // G minor line, each note randomly 0-35 ct off, 5.5 Hz vibrato, 60 ms slides,
+            // breathy gaps, the whole singer +30 ct sharp of A440
+            juce::Random r ((juce::int64) seed);
+            const int gm[] = { 67, 70, 72, 74, 72, 70, 67, 65, 67, 74, 75, 74, 72, 70, 69, 67 };
+            std::vector<float> x;
+            float ph = 0.0f, cur = 67.0f;
+            meanOff = 0.0f;
+            for (int k = 0; k < 16; ++k)
+            {
+                int note = gm[k];
+                if (withE && (k % 3 == 1)) note = 64; // E natural: not in G minor
+                const float target = (float) note + 0.30f + (r.nextFloat() * 2.0f - 1.0f) * 0.35f;
+                const int len = (int) (0.65f * fs), gap = (int) (0.10f * fs);
+                for (int i = 0; i < len; ++i)
+                {
+                    const float t = (float) i / fs;
+                    const float glide = std::min (1.0f, t / 0.06f);
+                    const float m = cur + (target - cur) * glide + 0.20f * std::sin (2.0f * juce::MathConstants<float>::pi * 5.5f * t) * std::min (1.0f, t / 0.25f);
+                    ph += 2.0f * juce::MathConstants<float>::pi * 440.0f * std::exp2 ((m - 69.0f) / 12.0f) / fs;
+                    if (ph > 6.2831853f) ph -= 6.2831853f;
+                    float v = 0.0f;
+                    for (int h = 1; h <= 18; ++h) v += (0.3f / (float) h) * std::sin (ph * (float) h);
+                    const float env = std::min (1.0f, std::min (t, 0.65f - t) / 0.02f);
+                    x.push_back (0.5f * v * env);
+                }
+                cur = target;
+                meanOff += (target - (float) note) * 100.0f / 16.0f;
+                for (int i = 0; i < gap; ++i) x.push_back (0.01f * (r.nextFloat() * 2.0f - 1.0f)); // breath
+            }
+            return x;
+        };
+        // judge: pitch-track the OUTPUT and measure held-note distance from the
+        // true grid (G minor on the singer's +30 ct reference) - independent of the plugin's own grid
+        std::vector<float> outMono;
+        auto judge = [&] (float refCents)
+        {
+            cb::dsp::SmartTune ev; ev.prepare (12000.0f);
+            std::vector<float> d;
+            for (size_t i = 0; i + 4 <= outMono.size(); i += 4) d.push_back (0.25f * (outMono[i] + outMono[i + 1] + outMono[i + 2] + outMono[i + 3]));
+            const auto pt = ev.trackPitch (d.data(), (int) d.size());
+            const int mask = cb::tuneScaleMask (7, 1);
+            std::vector<float> err;
+            for (size_t i = 8; i < pt.size(); ++i)
+            {
+                float lo = 1e9f, hi = -1e9f; bool ok = true;
+                for (int k = 0; k < 8; ++k) { const float v = pt[i - (size_t) k]; if (v <= 0.0f) { ok = false; break; } lo = std::min (lo, v); hi = std::max (hi, v); }
+                if (! ok || hi - lo > 0.45f) continue;
+                const float r = pt[i] - refCents * 0.01f;
+                float best = 9.0f;
+                for (int m = (int) r - 7; m <= (int) r + 7; ++m) if ((mask >> (((m % 12) + 12) % 12)) & 1) best = std::min (best, std::abs (r - (float) m));
+                err.push_back (best * 100.0f);
+            }
+            if (err.empty()) return 99.0f;
+            std::nth_element (err.begin(), err.begin() + (long) err.size() / 2, err.end());
+            return err[err.size() / 2];
+        };
+        auto play = [&] (VocalEraProcessor& p, const std::vector<float>& x)
+        {
+            outMono.clear();
+            int b = 0;
+            for (size_t pos = 0; pos + 256 <= x.size(); pos += 256, ++b)
+            {
+                juce::AudioBuffer<float> buf (2, 256);
+                for (int i = 0; i < 256; ++i) { buf.setSample (0, i, x[pos + (size_t) i]); buf.setSample (1, i, x[pos + (size_t) i]); }
+                juce::MidiBuffer m; p.processBlock (buf, m);
+                for (int i = 0; i < 256; ++i) outMono.push_back (buf.getSample (0, i));
+                if (b % 4 == 0) p.smartTuneTick(); // ~20 Hz of audio time (the plugin uses a 20 Hz timer)
+            }
+        };
+        auto setup = [&] (VocalEraProcessor& p, int key, int scale, float speed, float human, float ref, float fix)
+        {
+            p.prepareToPlay (fs, 256);
+            p.loadEra (2);
+            for (auto [id, v] : { std::pair { cb::pid::echo, 0.0f }, std::pair { cb::pid::space, 0.0f }, std::pair { cb::pid::width, 0.0f },
+                                  std::pair { cb::pid::tuneOn, 1.0f }, std::pair { cb::pid::tuneKey, (float) key }, std::pair { cb::pid::tuneScale, (float) scale },
+                                  std::pair { cb::pid::tuneSpeed, speed }, std::pair { cb::pid::tuneHumanize, human }, std::pair { cb::pid::tuneRefMode, ref },
+                                  std::pair { cb::pid::tuneAutoFix, fix } })
+                setParam (p, id, v);
+            p.setTuneNoteMask (cb::tuneScaleMask (key, scale));
+            p.prepareToPlay (fs, 256);
+        };
+        auto show = [&] (const char* tag, const VocalEraProcessor& p)
+        {
+            const auto& st = p.getSmartTune().getStats();
+            const auto& a = p.getSmartTune().getAssist();
+            std::cout << "SMART TUNE " << tag << ": held-note error in " << st.inputCents << " ct -> out " << st.residualCents
+                      << " ct; warble " << st.warbleCents << " ct; steps " << st.stepsPerSec << "/s; flips " << st.flipsPerSec
+                      << "/s; wrong-degree " << st.wrongDegPct << "%; breaths shifted " << st.breathShiftPct << "% | assist speed "
+                      << a.speedTrim << " human " << a.humanTrim << " hyst " << a.hysteresis << " glide " << a.transMs << " ms breath "
+                      << (int) a.breathGuard << " extra 0x" << juce::String::toHexString (a.extraMask) << std::endl;
+            return st;
+        };
+        const auto takeE = makeTake (true, 5);
+        const auto take = makeTake (false, 3);
+        const float trueRef = meanOff;
+        { outMono = take; std::cout << "SMART TUNE take: singer reference +" << trueRef << " ct; input held-note error vs true grid " << judge (trueRef) << " ct" << std::endl; }
+
+        // hard snap, AUTO-FIX off vs on (two passes so it has time to settle)
+        VocalEraProcessor a; setup (a, 7, 1, 100.0f, 0.0f, 1.0f, 0.0f); play (a, take); play (a, take);
+        const auto sOff = show ("hard, AUTO-FIX off", a);
+        std::cout << "  judged vs true grid: " << judge (trueRef) << " ct" << std::endl;
+        VocalEraProcessor b; setup (b, 7, 1, 100.0f, 0.0f, 1.0f, 1.0f); play (b, take); play (b, take);
+        const auto sOn = show ("hard, AUTO-FIX on ", b);
+        CHECK (sOff.residualCents < 12.0f, "SMART TUNE: hard tune residual too high " << sOff.residualCents);
+        CHECK (sOn.residualCents < sOff.residualCents + 6.0f, "AUTO-FIX made the tuning much worse");
+        CHECK (sOn.breathShiftPct <= sOff.breathShiftPct + 0.5f, "AUTO-FIX shifts more breaths");
+        CHECK (sOn.stepsPerSec <= sOff.stepsPerSec + 0.2f, "AUTO-FIX adds robotic steps");
+
+        // FIX MY TUNE from the wrong key and A440
+        VocalEraProcessor c; setup (c, 0, 0, 60.0f, 30.0f, 0.0f, 0.0f);
+        play (c, take);
+        show ("wrong key (C maj, A440)", c);
+        const float jBefore = judge (trueRef);
+        c.startTuneFix();
+        for (int pass = 0; pass < 3 && c.isTuneFixing(); ++pass) play (c, take);
+        if (c.isTuneFixing()) c.finishTuneFix();
+        const auto& fx = c.getLastTuneFix();
+        std::cout << "FIX MY TUNE: " << c.tuneFixSummary() << " (ref " << fx.refCents << " ct, conf " << fx.refConf << ", vibrato " << fx.vibratoCents << " ct)" << std::endl;
+        CHECK (fx.ok, "FIX MY TUNE failed");
+        CHECK ((fx.key == 7 && fx.scale == 1) || (fx.key == 10 && fx.scale == 0), "FIX MY TUNE key wrong: " << fx.key << "/" << fx.scale);
+        CHECK (std::abs (fx.refCents - trueRef) < 12.0f, "FIX MY TUNE reference off: " << fx.refCents << " vs " << trueRef);
+        CHECK (c.apvts.getRawParameterValue (cb::pid::tuneRefMode)->load() > 0.5f, "FIX MY TUNE did not switch REF to AUTO");
+        c.prepareToPlay (fs, 256);
+        play (c, take); play (c, take);
+        show ("after FIX MY TUNE", c);
+        const float jAfter = judge (trueRef);
+        std::cout << "FIX MY TUNE: output held-note error vs the true grid " << jBefore << " ct before -> " << jAfter << " ct after" << std::endl;
+        CHECK (jAfter < jBefore - 10.0f, "FIX MY TUNE did not improve tuning");
+        c.undoTuneFix();
+        CHECK (c.apvts.getRawParameterValue (cb::pid::tuneKey)->load() < 0.5f, "FIX MY TUNE undo failed");
+
+        // a singer who means a note outside the scale (E natural in G minor)
+        VocalEraProcessor d; setup (d, 7, 1, 100.0f, 0.0f, 1.0f, 1.0f); play (d, takeE); play (d, takeE);
+        show ("E naturals in G minor", d);
+        CHECK ((d.getSmartTune().getAssist().extraMask >> 4) & 1, "AUTO-FIX did not keep the sung E");
+
+        // real-time: the tap is idle while TUNE is off
+        VocalEraProcessor e; setup (e, 7, 1, 50.0f, 20.0f, 0.0f, 1.0f); setParam (e, cb::pid::tuneOn, 0.0f);
+        play (e, take);
+        const auto w0 = e.getSmartTune().getStats().voicedSec;
+        CHECK (w0 == 0.0f, "SMART TUNE monitor ran with TUNE off");
+    }
+
     // 6) CPU
     {
         VocalEraProcessor p;

@@ -32,7 +32,7 @@ int main (int argc, char** argv)
     bool nofx = false, dry = false;
     juce::StringArray sets;
     juce::String pitchLog;
-    bool autoKey = false, analyze = false;
+    bool autoKey = false, analyze = false, fixTune = false, smartStats = false;
     for (int i = 3; i < argc; ++i)
     {
         const juce::String a (argv[i]);
@@ -50,6 +50,8 @@ int main (int argc, char** argv)
         else if (a == "--pitchlog") pitchLog = next();
         else if (a == "--autokey") autoKey = true;
         else if (a == "--analyze") analyze = true;
+        else if (a == "--fixtune") fixTune = true;
+        else if (a == "--smartstats") smartStats = true;
     }
 
     juce::AudioFormatManager fm;
@@ -126,15 +128,48 @@ int main (int argc, char** argv)
         proc.prepareToPlay (sr, block);
     }
 
+    const int tickEvery = juce::jmax (1, (int) std::lround (sr / 20.0 / block)); // SMART TUNE ticks at ~20 Hz of audio time
+    auto printSmart = [&] (const char* tag)
+    {
+        const auto& st = proc.getSmartTune().getStats();
+        const auto& a = proc.getSmartTune().getAssist();
+        std::cout << tag << ": held-note error in " << st.inputCents << " ct -> out " << st.residualCents << " ct (median, last 4 s)"
+                  << "; warble +" << st.warbleCents << " ct; steps " << st.stepsPerSec << "/s; flips " << st.flipsPerSec
+                  << "/s; wrong-degree " << st.wrongDegPct << "%; breaths shifted " << st.breathShiftPct << "%"
+                  << " | assist speed " << a.speedTrim << " human " << a.humanTrim << " hyst " << a.hysteresis << " glide " << a.transMs
+                  << " ms breath " << (int) a.breathGuard << " extra 0x" << juce::String::toHexString (a.extraMask) << std::endl;
+    };
+    if (fixTune && ! dry)
+    {
+        juce::AudioBuffer<float> copy (all);
+        juce::MidiBuffer midi;
+        proc.startTuneFix();
+        int b = 0;
+        for (int pos = 0; pos < (int) total && proc.isTuneFixing(); pos += block, ++b)
+        {
+            juce::AudioBuffer<float> view (copy.getArrayOfWritePointers(), 2, pos, juce::jmin (block, (int) total - pos));
+            proc.processBlock (view, midi);
+            if (b % tickEvery == 0) proc.smartTuneTick();
+        }
+        proc.smartTuneTick();
+        printSmart ("BEFORE FIX");
+        if (proc.isTuneFixing()) proc.finishTuneFix();
+        std::cout << "FIX MY TUNE: " << proc.tuneFixSummary() << "  (vibrato " << proc.getLastTuneFix().vibratoCents << " ct, slides "
+                  << proc.getLastTuneFix().slidePct << "%, ref conf " << proc.getLastTuneFix().refConf << ")" << std::endl;
+        proc.prepareToPlay (sr, block);
+    }
+
     if (! dry)
     {
         juce::MidiBuffer midi;
         juce::String log;
+        int tickB = 0;
         for (int pos = 0; pos < (int) total; pos += block)
         {
             const int len = juce::jmin (block, (int) total - pos);
             juce::AudioBuffer<float> view (all.getArrayOfWritePointers(), 2, pos, len);
             proc.processBlock (view, midi);
+            if (++tickB % tickEvery == 0) proc.smartTuneTick();
             if (pitchLog.isNotEmpty())
                 log << juce::String ((double) (pos + len) / sr - (double) preS / sr, 4) << " "
                     << proc.meters.pitchIn.load() << " " << proc.meters.pitchOut.load() << " "
@@ -155,5 +190,6 @@ int main (int argc, char** argv)
     writer->writeFromAudioSampleBuffer (res, 0, res.getNumSamples());
     writer.reset();
     std::cout << "wrote " << out.getFullPathName() << " (latency " << lat << " samples)" << std::endl;
+    if (smartStats || fixTune) printSmart (fixTune ? "AFTER FIX" : "SMART TUNE");
     return 0;
 }

@@ -5,12 +5,13 @@
 #include "dsp/UiSounds.h"
 #include "dsp/KeyDetector.h"
 #include "dsp/VocalAnalyzer.h"
+#include "dsp/SmartTune.h"
 
-class VocalEraProcessor : public juce::AudioProcessor
+class VocalEraProcessor : public juce::AudioProcessor, private juce::Timer
 {
 public:
     VocalEraProcessor();
-    ~VocalEraProcessor() override = default;
+    ~VocalEraProcessor() override;
 
     // AudioProcessor
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
@@ -86,6 +87,20 @@ public:
     const cb::dsp::AnalyzeStats& getLastAnalyze() const noexcept { return lastAnalyze; }
     juce::String analyzeSummary() const;
 
+    // SMART TUNE / AUTO-FIX (message thread). smartTuneTick() is driven by an
+    // internal timer; tests call it directly.
+    void smartTuneTick();
+    const cb::dsp::SmartTune& getSmartTune() const noexcept { return smartTune; }
+    void startTuneFix();                       // LISTEN & FIX: collect a take
+    bool isTuneFixing() const noexcept { return smartTune.isCollecting(); }
+    float tuneFixProgress() const noexcept;    // 0..1
+    const cb::dsp::SmartTune::TakeResult& finishTuneFix(); // analyse + apply (if ok)
+    bool canUndoTuneFix() const noexcept { return preTuneFixState.isValid(); }
+    void undoTuneFix();
+    const cb::dsp::SmartTune::TakeResult& getLastTuneFix() const noexcept { return lastTuneFix; }
+    juce::String tuneFixSummary() const;
+    juce::String autoFixStatus() const;        // indicator text, empty when idle
+
     // Starter presets (message thread)
     void loadStarterPreset (int index);
     int getCurrentPreset() const noexcept { return currentPreset.load(); }
@@ -137,6 +152,16 @@ private:
     int bypassWritePos = 0;
     cb::dsp::VocalAnalyzer analyzer;
     cb::dsp::AnalyzeStats lastAnalyze;
+    void timerCallback() override;
+    void setParamValue (const char* id, float value);
+    cb::dsp::SmartTune smartTune;
+    cb::dsp::SmartTune::TakeResult lastTuneFix;
+    juce::ValueTree preTuneFixState;
+    int preTuneFixMask = 0xFFF, smartTicks = 0;
+    std::atomic<bool> smartReady { false };
+    std::atomic<float> asSpeed { 0.0f }, asHuman { 0.0f }, asHyst { 0.62f }, asTrans { 0.0f };
+    std::atomic<int> asMask { 0 };
+    std::atomic<bool> asBreath { false };
     juce::ValueTree preAnalyzeState;
     int preAnalyzeMask = 0xFFF;
     std::atomic<int> currentPreset { -1 };
@@ -164,7 +189,7 @@ private:
             *dblDelay, *dblDetune, *widthMode, *widthLowCut,
             *ride, *rideTarget, *rideSpeed, *toneTilt,
             *tuneOn, *tuneSpeed, *tuneHumanize, *tuneRefMode, *tuneRefCents,
-            *trackMode, *duckRelease, *deessAuto, *deessSens, *deessMode, *deessListen, *sProtect, *easyClean, *easyWarm, *easyBig, *easySpace, *easyTune;
+            *trackMode, *tuneAutoFix, *duckRelease, *deessAuto, *deessSens, *deessMode, *deessListen, *sProtect, *easyClean, *easyWarm, *easyBig, *easySpace, *easyTune;
     } raw {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalEraProcessor)

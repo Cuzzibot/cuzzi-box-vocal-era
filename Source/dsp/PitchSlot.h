@@ -1,4 +1,6 @@
 #pragma once
+#include <atomic>
+#include <cstdint>
 
 #include "DspUtil.h"
 #include <vector>
@@ -59,6 +61,7 @@ public:
         while (detSize < Nfull + tauMax + 4) detSize <<= 1;
         det.assign ((size_t) detSize, 0.0f);
         diff.assign ((size_t) tauMax + 2, 0.0f);
+        tapRing.assign ((size_t) kTapSize, TapFrame {});
         lp1.c = makeBiquad (FType::LowPass, sampleRate, 2200.0, 0.707);
         lp2.c = lp1.c;
         applyMode();
@@ -85,7 +88,8 @@ public:
         lp1.reset(); lp2.reset();
         wp = 0; detW = 0; decCount = 0; hopCount = 0;
         phase = 0.0f; W = wMax; wTarget = wMax; tapD = oldD = (float) L; xfade = 0.0f;
-        shift = 0.0f; shiftTarget = 0.0f; mix = 0.0f;
+        shift = 0.0f; shiftTarget = 0.0f; mix = 0.0f; shiftSm = 0.0f; lastDip = 1.0f;
+        tapAcc = TapFrame {}; tapN = 0;
         curTarget = -1; unvoicedHops = 0; autoRef = 0.0f; autoConf = 0.0f; refC = refS = refW = 0.0f; lastMidi = 0.0f; centre = 0.0f; detectedMidi = -1.0f; outMidi = -1.0f; voiced = false; periodic = false;
     }
 
@@ -96,6 +100,31 @@ public:
     float getAutoReferenceConfidence() const noexcept { return autoConf; }       // 0..1
     float getShiftSemitones() const noexcept { return shift; }
     bool isPeriodicNow() const noexcept { return periodic; } // this hop is pitched (no hold-over)
+
+    // SMART TUNE assist (set by AUTO-FIX from the message thread via the
+    // processor; plain values read once per block)
+    //  hysteresis: how far (semitones) the pitch must move before the target
+    //              note changes (0.62 default; higher = fewer flip-flops)
+    //  transMs:    glide time for big target jumps (0 = instant snap)
+    //  breathGuard: breathy / half-pitched frames are left uncorrected
+    //  extraMask:  notes the singer clearly means that are added to the scale
+    void setAssist (float hysteresis, float transMs, bool breathGuard, int extraMask) noexcept
+    {
+        hyst = std::clamp (hysteresis, 0.55f, 0.85f);
+        transSec = std::clamp (transMs, 0.0f, 80.0f) * 0.001f;
+        guardBreath = breathGuard;
+        assistMask = extraMask & 0xFFF;
+    }
+
+    // Monitoring tap for SMART TUNE: decimated (~12 kHz) dry, tuned and
+    // shifter-mix samples of channel 1, aligned. Written by the audio thread
+    // into a preallocated ring (no locks); read on the message thread.
+    struct TapFrame { float dry = 0.0f, wet = 0.0f, mix = 0.0f; };
+    static constexpr int kTapSize = 1 << 18; // ~21 s at 12 kHz
+    void setTapEnabled (bool e) noexcept { tapOn.store (e, std::memory_order_relaxed); }
+    float getTapRate() const noexcept { return fsd; }
+    uint32_t getTapWritePos() const noexcept { return tapWrite.load (std::memory_order_acquire); }
+    const TapFrame& tapAt (uint32_t pos) const noexcept { return tapRing[(size_t) (pos & (kTapSize - 1))]; }
     float getDetectedMidiNote() const noexcept { return voiced ? detectedMidi : -1.0f; }
     float getCorrectedMidiNote() const noexcept { return voiced ? detectedMidi + shift : -1.0f; }
 
@@ -135,7 +164,8 @@ public:
             // shift only periodic (voiced) frames; consonants, breaths and plosives
             // pass through the clean delay so transients aren't doubled or moved
             const bool fits = ! lowLatency || period <= (float) (2 * L - 8);
-            const float wantMix = (periodic && fits && std::abs (shift) > 0.004f) ? 1.0f : 0.0f;
+            const bool clear = ! guardBreath || lastDip < 0.2f; // breathy frames stay natural
+            const float wantMix = (periodic && fits && clear && std::abs (shift) > 0.004f) ? 1.0f : 0.0f;
             mix = wantMix + kMix * (mix - wantMix);
             W = wTarget + kW * (W - wTarget);
 
@@ -143,6 +173,7 @@ public:
             if (lowLatency)
             {
                 processLowSample (ch, numCh, i, ratio);
+                pushTap (buf[0][(size_t) ((wp - L) & mask)], ch[0][i]);
                 wp = (wp + 1) & mask;
                 continue;
             }
@@ -166,11 +197,25 @@ public:
                 }
                 ch[c][i] = y;
             }
+            pushTap (buf[0][(size_t) ((wp - L) & mask)], ch[0][i]);
             wp = (wp + 1) & mask;
         }
     }
 
 private:
+    inline void pushTap (float dry, float wet) noexcept
+    {
+        if (! tapOn.load (std::memory_order_relaxed)) return;
+        tapAcc.dry += dry; tapAcc.wet += wet; tapAcc.mix += mix;
+        if (++tapN >= dec)
+        {
+            const float g = 1.0f / (float) tapN;
+            const uint32_t w = tapWrite.load (std::memory_order_relaxed);
+            tapRing[(size_t) (w & (kTapSize - 1))] = { tapAcc.dry * g, tapAcc.wet * g, tapAcc.mix * g };
+            tapWrite.store (w + 1, std::memory_order_release);
+            tapAcc = TapFrame {}; tapN = 0;
+        }
+    }
     // TRACK shifter: one tap moving at (1 - ratio) samples/sample inside
     // [2, 2L-2]; at an end it jumps by one period (seamless on periodic sound)
     // and the old position fades out over a short crossfade.
@@ -276,6 +321,7 @@ private:
                 const float a = diff[(size_t) pick - 1], b = diff[(size_t) pick], c = diff[(size_t) pick + 1];
                 const float den = a - 2.0f * b + c;
                 tauEst = (float) pick + (std::abs (den) > 1.0e-9f ? 0.5f * (a - c) / den : 0.0f);
+                lastDip = b;
             }
         }
 
@@ -303,9 +349,10 @@ private:
         detectedMidi = midi;
 
         // nearest enabled note on the (reference-shifted) grid, with hysteresis
-        auto allowed = [&] (int m) { return ((noteMask >> (((m % 12) + 12) % 12)) & 1) != 0; };
+        const int fullMask = noteMask | assistMask;
+        auto allowed = [&] (int m) { return ((fullMask >> (((m % 12) + 12) % 12)) & 1) != 0; };
         const float rel = centre - refSemis; // pitch on the singer's grid
-        if (curTarget < 0 || ! allowed (curTarget) || std::abs (rel - (float) curTarget) > 0.62f)
+        if (curTarget < 0 || ! allowed (curTarget) || std::abs (rel - (float) curTarget) > hyst)
         {
             int best = (int) std::lround (rel);
             float bestD = 99.0f;
@@ -315,7 +362,18 @@ private:
         }
         float dev = (float) curTarget - rel;
         dev *= 1.0f - human01 * 0.85f * std::exp (-(dev * dev) / (0.15f * 0.15f)); // spare drift within ~15 ct
-        shiftTarget = std::clamp (dev, -6.0f, 6.0f);
+        dev = std::clamp (dev, -6.0f, 6.0f);
+        // transition smoothing: big jumps (note changes) glide instead of stepping
+        if (transSec > 0.0f && (gliding || std::abs (dev - shiftSm) > 0.35f))
+        {
+            shiftSm = dev + std::exp (-((float) hop / fsd) / transSec) * (shiftSm - dev);
+            gliding = std::abs (dev - shiftSm) > 0.02f;
+        }
+        else
+        {
+            shiftSm = dev; gliding = false;
+        }
+        shiftTarget = shiftSm;
 
         // pitch-synchronous grain: W = 2k periods, <= wMax
         const float P = fs / hz;
@@ -371,6 +429,14 @@ private:
     int curTarget = -1, unvoicedHops = 0;
     float refSemis = 0.0f, autoRef = 0.0f, autoConf = 0.0f, refC = 0.0f, refS = 0.0f, refW = 0.0f, lastMidi = 0.0f, refDecay = 0.999f;
     float centre = 0.0f;
+    float hyst = 0.62f, transSec = 0.0f, shiftSm = 0.0f, lastDip = 1.0f;
+    bool guardBreath = false, gliding = false;
+    int assistMask = 0;
+    std::vector<TapFrame> tapRing;
+    TapFrame tapAcc;
+    int tapN = 0;
+    std::atomic<uint32_t> tapWrite { 0 };
+    std::atomic<bool> tapOn { false };
     float detectedMidi = -1.0f, outMidi = -1.0f;
     bool voiced = false, periodic = false;
 };
