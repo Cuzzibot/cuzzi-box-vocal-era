@@ -26,8 +26,8 @@ int main (int argc, char** argv)
     if (argc < 3) { std::cerr << "usage: CuzziRender in out.wav [options]" << std::endl; return 1; }
     const juce::File in (juce::File::getCurrentWorkingDirectory().getChildFile (argv[1]));
     const juce::File out (juce::File::getCurrentWorkingDirectory().getChildFile (argv[2]));
-    int era = -1, key = 9, scale = 1;
-    juce::String tune = "off";
+    int era = -1, preset = -1, key = 9, scale = 1;
+    juce::String tune;
     double start = 0.0, dur = 10.0, preroll = 2.0;
     bool nofx = false, dry = false;
     juce::StringArray sets;
@@ -38,6 +38,7 @@ int main (int argc, char** argv)
         const juce::String a (argv[i]);
         auto next = [&] { return i + 1 < argc ? juce::String (argv[++i]) : juce::String(); };
         if (a == "--era") era = next().getIntValue();
+        else if (a == "--preset") preset = next().getIntValue();
         else if (a == "--tune") tune = next();
         else if (a == "--key") key = next().getIntValue();
         else if (a == "--scale") scale = next().getIntValue();
@@ -69,12 +70,14 @@ int main (int argc, char** argv)
     proc.setPlayConfigDetails (2, 2, sr, block);
     proc.prepareToPlay (sr, block);
     if (era >= 0) proc.loadEra (era);
+    if (preset >= 0) proc.loadStarterPreset (preset); // factory preset as the plug-in loads it
+    if (tune.isEmpty()) tune = preset >= 0 ? "keep" : "off"; // keep = leave TUNE as the preset set it
     proc.setTuneNoteMask (tuneScaleMask (key, scale));
     setParam (proc, pid::tuneKey, (float) key);
     setParam (proc, pid::tuneScale, (float) scale);
     if (tune == "natural") { setParam (proc, pid::tuneOn, 1.0f); setParam (proc, pid::tuneSpeed, 60.0f); setParam (proc, pid::tuneHumanize, 30.0f); }
     else if (tune == "hard") { setParam (proc, pid::tuneOn, 1.0f); setParam (proc, pid::tuneSpeed, 100.0f); setParam (proc, pid::tuneHumanize, 0.0f); }
-    else setParam (proc, pid::tuneOn, 0.0f);
+    else if (tune != "keep") setParam (proc, pid::tuneOn, 0.0f);
     if (nofx) { setParam (proc, pid::echo, 0.0f); setParam (proc, pid::space, 0.0f); setParam (proc, pid::width, 0.0f); }
     for (auto& s : sets) setParam (proc, s.upToFirstOccurrenceOf ("=", false, false), s.fromFirstOccurrenceOf ("=", false, false).getFloatValue());
     proc.prepareToPlay (sr, block); // re-prepare so TRACK mode (latency) set via --set applies
