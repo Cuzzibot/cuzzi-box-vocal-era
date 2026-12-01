@@ -396,7 +396,7 @@ TuneScreen::TuneScreen (VocalEraProcessor& p) : proc (p)
     addAndMakeVisible (autoFix);
     fixAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, pid::tuneAutoFix, autoFix);
     fixBtn.text = "FIX MY TUNE";
-    fixBtn.setTooltip ("Play or sing a few lines: it listens to this take, then sets key, reference, speed and humanize for you");
+    fixBtn.setTooltip ("Play or sing a few lines: it listens to this take, then sets key, reference and tightness for you");
     fixBtn.onClick = [this]
     {
         if (proc.isTuneFixing()) return;
@@ -411,38 +411,16 @@ TuneScreen::TuneScreen (VocalEraProcessor& p) : proc (p)
     fixUndo.onClick = [this] { proc.undoTuneFix(); fixStatus = "TUNE RESTORED"; fixShownAt = juce::Time::getMillisecondCounterHiRes(); refreshChips(); };
     addChildComponent (fixUndo);
 
-    setupSmallKnob (speed, proc.apvts.getParameter (pid::tuneSpeed));
-    setupSmallKnob (humanize, proc.apvts.getParameter (pid::tuneHumanize));
-    addAndMakeVisible (speed);
-    addAndMakeVisible (humanize);
-    speedAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, pid::tuneSpeed, speed);
-    humAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, pid::tuneHumanize, humanize);
-
-    for (int i = 0; i < 3; ++i)
-    {
-        styles[(size_t) i].text = kTuneStyles[i].name;
-        styles[(size_t) i].setTooltip (i == 0 ? "Natural: ~80 ms retune, keeps vibrato and slides"
-                                     : i == 1 ? "Pop: ~16 ms retune, tight modern correction"
-                                              : "Hard: 0 ms snap, robotic");
-        styles[(size_t) i].onClick = [this, i]
-        {
-            auto set = [this] (const char* id, float v)
-            {
-                if (auto* prm = proc.apvts.getParameter (id))
-                {
-                    prm->beginChangeGesture();
-                    prm->setValueNotifyingHost (prm->convertTo0to1 (v));
-                    prm->endChangeGesture();
-                }
-            };
-            set (pid::tuneOn, 1.0f);
-            set (pid::tuneSpeed, kTuneStyles[i].retuneMs);
-            set (pid::tuneHumanize, kTuneStyles[i].humanize);
-            if (onTick) onTick();
-            repaint();
-        };
-        addAndMakeVisible (styles[(size_t) i]);
-    }
+    tightness.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    tightness.setTextBoxStyle (juce::Slider::TextBoxBelow, false, 70, 13);
+    tightness.setColour (juce::Slider::textBoxTextColourId, green);
+    tightness.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
+    tightness.setRotaryParameters (juce::degreesToRadians (-135.0f) + juce::MathConstants<float>::twoPi,
+                                   juce::degreesToRadians (135.0f) + juce::MathConstants<float>::twoPi, true);
+    tightness.getProperties().set ("cbKnob", "big");
+    tightness.setTooltip (plainHelp (pid::tuneSpeed, "Tightness"));
+    addAndMakeVisible (tightness);
+    tightnessAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, pid::tuneSpeed, tightness);
 
     refBox.addItemList (tuneRefModeNames(), 1);
     refBox.setTooltip ("Tuning reference: A440, AUTO (follows the singer's own reference) or MANUAL offset");
@@ -508,12 +486,6 @@ void TuneScreen::resized()
     r.removeFromTop (6);
 
     auto knobs = r.removeFromRight (120);
-    {
-        auto st = knobs.removeFromTop (16);
-        const int w = (st.getWidth() - 4) / 3;
-        for (auto& b : styles) { b.setBounds (st.removeFromLeft (w)); st.removeFromLeft (2); }
-        knobs.removeFromTop (3);
-    }
     auto refRow = knobs.removeFromTop (18);
     refRow.removeFromLeft (24); // "REF" label
     refBox.setBounds (refRow.removeFromLeft (56));
@@ -526,9 +498,10 @@ void TuneScreen::resized()
         if (proc.canUndoTuneFix()) { fixUndo.setBounds (fixRow.removeFromRight (36)); fixRow.removeFromRight (3); }
         fixBtn.setBounds (fixRow);
     }
-    auto kRow = knobs.withTrimmedBottom (13);
-    speed.setBounds (kRow.removeFromLeft (60).reduced (1, 2));
-    humanize.setBounds (kRow.reduced (1, 2));
+    // chrome tightness knob, with room for LIGHT / TIGHTNESS / HARD captions
+    auto kRow = knobs.withTrimmedBottom (22);
+    const int kd = juce::jmin (kRow.getWidth() - 4, kRow.getHeight() - 2);
+    tightness.setBounds (kRow.withSizeKeepingCentre (kd, kd));
 
     r.removeFromRight (8);
     graphArea = r.removeFromTop (r.getHeight() * 42 / 100);
@@ -614,15 +587,6 @@ void TuneScreen::timerCallback()
         fixBtn.repaint();
         if (fixUndo.isVisible() != proc.canUndoTuneFix()) { fixUndo.setVisible (proc.canUndoTuneFix()); resized(); }
     }
-    {
-        const int hit = matchingTuneStyle (proc.apvts.getRawParameterValue (pid::tuneSpeed)->load(),
-                                           proc.apvts.getRawParameterValue (pid::tuneHumanize)->load());
-        for (int i = 0; i < 3; ++i)
-        {
-            const bool sel = i == hit;
-            if (styles[(size_t) i].selected != sel) { styles[(size_t) i].selected = sel; styles[(size_t) i].repaint(); }
-        }
-    }
     refCents.repaint();
     repaint (graphArea);
     if (now - shownAt < 600.0) repaint();
@@ -637,15 +601,16 @@ void TuneScreen::paint (juce::Graphics& g)
     g.setFont (font (16.0f));
     g.drawText ("TUNE", r.removeFromTop (20).removeFromLeft (50), juce::Justification::centredLeft, false);
 
-    // knob labels
+    // tightness captions: LIGHT ... TIGHTNESS ... HARD
     auto knobs = getLocalBounds().reduced (12, 8).withTrimmedTop (26).removeFromRight (120);
-    knobs.removeFromTop (19); // NATURAL / POP / HARD
     knobs.removeFromBottom (19); // FIX MY TUNE row
-    auto labels = knobs.removeFromBottom (13);
-    g.setFont (font (11.0f));
+    auto labels = knobs.removeFromBottom (22);
+    g.setFont (font (10.0f));
     g.setColour (green.withAlpha (0.85f));
-    g.drawText ("RETUNE", labels.removeFromLeft (60), juce::Justification::centred, false);
-    g.drawText ("HUMANIZE", labels, juce::Justification::centred, false);
+    g.drawText ("LIGHT", labels.removeFromLeft (36), juce::Justification::centredLeft, false);
+    g.drawText ("HARD", labels.removeFromRight (36), juce::Justification::centredRight, false);
+    g.setFont (font (11.0f));
+    g.drawText ("TIGHTNESS", labels, juce::Justification::centred, false);
 
     // live pitch graph: +/-4 semitones around the sung note, lit lanes = enabled
     // notes, dim trace = detected input, bright trace = corrected output

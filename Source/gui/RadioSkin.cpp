@@ -175,7 +175,7 @@ juce::Image renderPanel (float scale)
     // ---- shadows under the knobs (cast down-right by the softbox) ----------
     for (int k = 0; k < 6; ++k)
         softShadow (g, bigKnobCentre (k), bigKnob * 0.5f, 0.55f, 7.0f);
-    for (int k = 0; k < 5; ++k)
+    for (int k = 0; k < 6; ++k)
         softShadow (g, deckKnobCentre (k), smallKnob * 0.5f, 0.5f, 4.0f);
     softShadow (g, lampCentre(), 11.0f, 0.4f, 2.0f);
     softShadow (g, speakerCentre(), 14.0f, 0.45f, 3.0f);

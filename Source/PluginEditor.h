@@ -129,7 +129,7 @@ private:
     int currentScreen = kEasy, homeScreen = kEasy;
 
     std::vector<std::unique_ptr<cb::ui::MacroKnob>> bigKnobs;   // MIC DRIVE SMOOTH | TONE ECHO SPACE
-    std::vector<std::unique_ptr<cb::ui::MacroKnob>> deckKnobs;  // INPUT RIDE WIDTH MIX OUTPUT
+    std::vector<std::unique_ptr<cb::ui::MacroKnob>> deckKnobs;  // NOISE INPUT RIDE WIDTH MIX OUTPUT
     std::vector<int> bigSection, deckSection;
     juce::OwnedArray<juce::TextButton> eraKeys;
     juce::TextButton tuneKey { "TUNE" }, autoKey { "AUTO KEY" };

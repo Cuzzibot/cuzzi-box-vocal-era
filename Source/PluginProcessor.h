@@ -208,7 +208,7 @@ private:
     // cached raw parameter pointers (lock-free reads on the audio thread)
     struct Raw
     {
-        std::atomic<float> *inTrim, *mic, *bypass, *mix, *output,
+        std::atomic<float> *inTrim, *noise, *mic, *bypass, *mix, *output,
             *drive, *smooth, *tame, *smoothRes, *warmth, *presence, *air, *echo, *space, *width,
             *micProx, *micColor, *deessFreq, *deessRange, *resDepth, *resSpeed, *resSharp,
             *compMode, *compThresh, *compRatio, *compAttack, *compRelease,

@@ -19,7 +19,7 @@ VocalEraProcessor::VocalEraProcessor()
         jassert (p != nullptr);
         return p;
     };
-    raw.inTrim = get (pid::inTrim); raw.mic = get (pid::mic); raw.bypass = get (pid::bypass);
+    raw.inTrim = get (pid::inTrim); raw.noise = get (pid::noise); raw.mic = get (pid::mic); raw.bypass = get (pid::bypass);
     raw.mix = get (pid::mix); raw.output = get (pid::output);
     raw.drive = get (pid::drive); raw.smooth = get (pid::smooth); raw.tame = get (pid::tame);
     raw.smoothRes = get (pid::smoothRes); raw.warmth = get (pid::warmth); raw.presence = get (pid::presence);
@@ -138,14 +138,18 @@ void VocalEraProcessor::updateParams() noexcept
 {
     auto& p = params;
     p.inTrimDb = getP (raw.inTrim);
+    p.noise = getP (raw.noise) * 0.01f;
     p.ride = getP (raw.ride) * 0.01f;
     p.rideTarget = getP (raw.rideTarget);
     p.rideSpeed = getP (raw.rideSpeed) * 0.01f;
     p.tone.tilt = getP (raw.toneTilt) * 0.01f;
     p.tuneOn = getP (raw.tuneOn) > 0.5f;
     p.tuneMask = tuneMaskAtomic.load();
-    p.tuneSpeed = getP (raw.tuneSpeed); // milliseconds
-    p.tuneHumanize = getP (raw.tuneHumanize) * 0.01f;
+    {
+        const float t01 = juce::jlimit (0.0f, 1.0f, getP (raw.tuneSpeed) * 0.01f);
+        p.tuneSpeed = tightnessToRetuneMs (t01);
+        p.tuneHumanize = tightnessToHumanize01 (t01);
+    }
     p.tuneRefMode = juce::roundToInt (getP (raw.tuneRefMode));
     p.tuneRefCents = getP (raw.tuneRefCents);
     p.mic = juce::roundToInt (getP (raw.mic));
@@ -284,9 +288,9 @@ void VocalEraProcessor::applyEasyMacros (cb::ChainParams& p) const noexcept
     if (tune > 0.005f)
     {
         p.tuneOn = true;
-        // Easy TUNE 100 = hard snap (0 ms), low amounts = slower / more natural
-        p.tuneSpeed = 120.0f * (1.0f - tune);
-        p.tuneHumanize = juce::jlimit (0.0f, 1.0f, 0.45f - 0.4f * tune);
+        // Easy TUNE 100 = hard snap, low amounts = lighter / more natural
+        p.tuneSpeed = tightnessToRetuneMs (tune);
+        p.tuneHumanize = tightnessToHumanize01 (tune);
     }
 }
 
@@ -509,6 +513,7 @@ void VocalEraProcessor::getStateInformation (juce::MemoryBlock& destData)
     state.setProperty ("era", currentEra.load(), nullptr);
     state.setProperty ("version", CUZZI_VERSION_STRING, nullptr);
     state.setProperty ("tuneSpeedIsMs", true, nullptr);
+    state.setProperty ("tuneSpeedIsTightness", true, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -525,17 +530,24 @@ void VocalEraProcessor::setStateInformation (const void* data, int sizeInBytes)
             currentPreset.store ((int) tree.getProperty ("preset", -1));
             if (tree.hasProperty ("guide")) guideOn.store ((bool) tree.getProperty ("guide"));
             if (tree.hasProperty ("tapBpm")) tapBpm.store (juce::jlimit (40.0f, 240.0f, (float) tree.getProperty ("tapBpm")));
-            // tuneSpeed used to be 0-100 amount (100 = hard snap). It is now milliseconds.
-            if (! (bool) apvts.state.getProperty ("tuneSpeedIsMs", false))
+            // tuneSpeed is tightness 0-100 (100 = hard snap). Older sessions stored
+            // milliseconds (tuneSpeedIsMs) or, before that, a 0-100 amount (100 = hard).
+            if (! (bool) apvts.state.getProperty ("tuneSpeedIsTightness", false))
             {
                 if (auto* prm = apvts.getParameter (pid::tuneSpeed))
                 {
-                    const float oldAmt = juce::jlimit (0.0f, 100.0f, apvts.getRawParameterValue (pid::tuneSpeed)->load());
-                    const float t = 1.0f - oldAmt * 0.01f;
-                    const float ms = juce::jlimit (0.0f, 200.0f, 4.0f + 400.0f * t * t);
-                    prm->setValueNotifyingHost (prm->convertTo0to1 (ms));
+                    const float stored = apvts.getRawParameterValue (pid::tuneSpeed)->load();
+                    float ms = stored;
+                    if (! (bool) apvts.state.getProperty ("tuneSpeedIsMs", false))
+                    {
+                        const float oldAmt = juce::jlimit (0.0f, 100.0f, stored);
+                        const float t = 1.0f - oldAmt * 0.01f;
+                        ms = juce::jlimit (0.0f, 200.0f, 4.0f + 400.0f * t * t);
+                    }
+                    const float tightness = retuneMsToTightness (ms) * 100.0f;
+                    prm->setValueNotifyingHost (prm->convertTo0to1 (tightness));
                 }
-                apvts.state.setProperty ("tuneSpeedIsMs", true, nullptr);
+                apvts.state.setProperty ("tuneSpeedIsTightness", true, nullptr);
             }
             if (presets != nullptr) presets->noteStateRestored();
         }
@@ -810,7 +822,7 @@ const cb::dsp::SmartTune::TakeResult& VocalEraProcessor::finishTuneFix()
     setTuneNoteMask (tuneScaleMask (r.key, r.scale));
     // the singer's own reference when they are clearly off A440
     setParamValue (pid::tuneRefMode, (std::abs (r.refCents) > 25.0f && r.refConf > 0.25f) ? 1.0f : 0.0f);
-    setParamValue (pid::tuneSpeed, r.speed01 * 100.0f); // speed01*100 = ms
+    setParamValue (pid::tuneSpeed, retuneMsToTightness (r.speed01 * 100.0f) * 100.0f); // speed01*100 = ms
     setParamValue (pid::tuneHumanize, r.human01 * 100.0f);
     setParamValue (pid::tuneAutoFix, 1.0f);
     setParamValue (pid::easyTune, 0.0f); // the real TUNE controls now carry the setting
@@ -842,7 +854,7 @@ juce::String VocalEraProcessor::tuneFixSummary() const
     juce::String t;
     t << tuneKeyNames()[r.key] << (r.scale == 0 ? " MAJ" : " MIN");
     if (std::abs (r.refCents) > 25.0f && r.refConf > 0.25f) t << "  REF " << (r.refCents >= 0 ? "+" : "") << juce::roundToInt (r.refCents) << "C";
-    t << "  RETUNE " << juce::roundToInt (r.speed01 * 100.0f) << " MS  HUMAN " << juce::roundToInt (r.human01 * 100.0f);
+    t << "  TIGHTNESS " << juce::roundToInt (retuneMsToTightness (r.speed01 * 100.0f) * 100.0f);
     t << "  (YOU WERE " << juce::roundToInt (r.medianOffCents) << "C OFF)";
     return t;
 }

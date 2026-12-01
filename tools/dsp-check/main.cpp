@@ -3,6 +3,7 @@
 //  - runs every era + mic + mode in mono and stereo, checks for NaN/Inf/blow-ups
 //  - stress: extreme parameter values, odd block sizes
 //  - rough CPU cost per second of stereo audio at 48 kHz
+#include <numeric>
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 #include "dsp/Rider.h"
@@ -15,6 +16,7 @@
 #include "Presets.h"
 #include "dsp/Width.h"
 #include "dsp/Dynamics.h"
+#include "dsp/NoiseGate.h"
 
 static int failures = 0;
 #define CHECK(cond, msg) do { if (! (cond)) { ++failures; std::cout << "  FAIL: " << msg << std::endl; } } while (0)
@@ -861,7 +863,7 @@ int main()
                                   std::pair { cb::pid::width, 0.0f }, std::pair { cb::pid::ride, 0.0f }, std::pair { cb::pid::smoothRes, 0.0f },
                                   std::pair { cb::pid::sProtect, sprot ? 1.0f : 0.0f }, std::pair { cb::pid::spaceDuck, 0.0f } })
                 setParam (p, id, v);
-            setParam (p, cb::pid::tuneOn, 1.0f); setParam (p, cb::pid::tuneSpeed, 200.0f); // voicing detector on, almost no correction
+            setParam (p, cb::pid::tuneOn, 1.0f); setParam (p, cb::pid::tuneSpeed, 0.0f); // voicing detector on, lightest tightness (~100 ms)
             std::vector<float> out;
             for (size_t pos = 0; pos + 256 <= take.size(); pos += 256)
             {
@@ -1021,10 +1023,10 @@ int main()
         { outMono = take; std::cout << "SMART TUNE take: singer reference +" << trueRef << " ct; input held-note error vs true grid " << judge (trueRef) << " ct" << std::endl; }
 
         // hard snap, AUTO-FIX off vs on (two passes so it has time to settle)
-        VocalEraProcessor a; setup (a, 7, 1, 0.0f, 0.0f, 1.0f, 0.0f); play (a, take); play (a, take);
+        VocalEraProcessor a; setup (a, 7, 1, 100.0f, 0.0f, 1.0f, 0.0f); play (a, take); play (a, take);
         const auto sOff = show ("hard, AUTO-FIX off", a);
         std::cout << "  judged vs true grid: " << judge (trueRef) << " ct" << std::endl;
-        VocalEraProcessor b; setup (b, 7, 1, 0.0f, 0.0f, 1.0f, 1.0f); play (b, take); play (b, take);
+        VocalEraProcessor b; setup (b, 7, 1, 100.0f, 0.0f, 1.0f, 1.0f); play (b, take); play (b, take);
         const auto sOn = show ("hard, AUTO-FIX on ", b);
         CHECK (sOff.residualCents < 12.0f, "SMART TUNE: hard tune residual too high " << sOff.residualCents);
         CHECK (sOn.residualCents < sOff.residualCents + 6.0f, "AUTO-FIX made the tuning much worse");
@@ -1032,7 +1034,7 @@ int main()
         CHECK (sOn.stepsPerSec <= sOff.stepsPerSec + 0.2f, "AUTO-FIX adds robotic steps");
 
         // FIX MY TUNE from the wrong key and A440
-        VocalEraProcessor c; setup (c, 0, 0, 60.0f, 30.0f, 0.0f, 0.0f);
+        VocalEraProcessor c; setup (c, 0, 0, 20.0f, 30.0f, 0.0f, 0.0f);
         play (c, take);
         show ("wrong key (C maj, A440)", c);
         const float jBefore = judge (trueRef);
@@ -1055,12 +1057,12 @@ int main()
         CHECK (c.apvts.getRawParameterValue (cb::pid::tuneKey)->load() < 0.5f, "FIX MY TUNE undo failed");
 
         // a singer who means a note outside the scale (E natural in G minor)
-        VocalEraProcessor d; setup (d, 7, 1, 100.0f, 0.0f, 1.0f, 1.0f); play (d, takeE); play (d, takeE);
+        VocalEraProcessor d; setup (d, 7, 1, 0.0f, 0.0f, 1.0f, 1.0f); play (d, takeE); play (d, takeE);
         show ("E naturals in G minor", d);
         CHECK ((d.getSmartTune().getAssist().extraMask >> 4) & 1, "AUTO-FIX did not keep the sung E");
 
         // real-time: the tap is idle while TUNE is off
-        VocalEraProcessor e; setup (e, 7, 1, 50.0f, 20.0f, 0.0f, 1.0f); setParam (e, cb::pid::tuneOn, 0.0f);
+        VocalEraProcessor e; setup (e, 7, 1, 25.0f, 20.0f, 0.0f, 1.0f); setParam (e, cb::pid::tuneOn, 0.0f);
         play (e, take);
         const auto w0 = e.getSmartTune().getStats().voicedSec;
         CHECK (w0 == 0.0f, "SMART TUNE monitor ran with TUNE off");
@@ -1128,7 +1130,7 @@ int main()
             p.prepareToPlay (fs, 256);
             p.loadEra (2);
             for (auto [id, v] : { std::pair { cb::pid::echo, 0.0f }, std::pair { cb::pid::space, 0.0f }, std::pair { cb::pid::width, 0.0f },
-                                  std::pair { cb::pid::tuneOn, 1.0f }, std::pair { cb::pid::tuneSpeed, 0.0f }, std::pair { cb::pid::tuneHumanize, 0.0f },
+                                  std::pair { cb::pid::tuneOn, 1.0f }, std::pair { cb::pid::tuneSpeed, 100.0f }, std::pair { cb::pid::tuneHumanize, 0.0f },
                                   std::pair { cb::pid::tuneMidi, (float) mode }, std::pair { cb::pid::tuneScale, 7.0f } })
                 setParam (p, id, v);
             p.setTuneNoteMask (0xFFF);
@@ -1744,6 +1746,53 @@ int main()
                   << (ok ? "present" : "MISSING") << std::endl;
         CHECK (ok, "diagnostics report incomplete");
         juce::File ("/tmp/cuzzi-diagnostics-sample.txt").replaceWithText (rep);
+    }
+
+
+    // NOISE: one-knob suppressor (zero added latency; off at 0; light default leaves a mid-level tone alone)
+    {
+        cb::dsp::NoiseSuppressor g;
+        g.prepare (48000.0);
+        auto fill = [] (std::vector<float>& L, std::vector<float>& R, float amp, float hz) {
+            const float w = 2.0f * 3.14159265f * hz / 48000.0f;
+            for (size_t i = 0; i < L.size(); ++i) { const float x = amp * std::sin (w * (float) i); L[i] = R[i] = x; }
+        };
+        const int N = 48000;
+        std::vector<float> L (N), R (N);
+        float* ch[2] = { L.data(), R.data() };
+        // off: mid-level tone unchanged
+        fill (L, R, juce::Decibels::decibelsToGain (-12.0f), 1000.0f);
+        const float inRms = (float) std::sqrt (std::accumulate (L.begin(), L.end(), 0.0, [] (double a, float x) { return a + (double) x * x; }) / (double) N);
+        g.process (ch, 2, N, 0.0f);
+        const float offRms = (float) std::sqrt (std::accumulate (L.begin(), L.end(), 0.0, [] (double a, float x) { return a + (double) x * x; }) / (double) N);
+        CHECK (std::abs (offRms - inRms) < 1.0e-6f, "NOISE at 0 changed the signal");
+        // light default (~18): a -12 dB tone should stay (threshold is around -61 dB)
+        g.reset();
+        fill (L, R, juce::Decibels::decibelsToGain (-12.0f), 1000.0f);
+        g.process (ch, 2, N, 0.18f);
+        const float lightRms = (float) std::sqrt (std::accumulate (L.begin(), L.end(), 0.0, [] (double a, float x) { return a + (double) x * x; }) / (double) N);
+        CHECK (std::abs (juce::Decibels::gainToDecibels (lightRms / inRms)) < 0.2f, "light NOISE reduced a mid-level tone");
+        // high amount should tuck a quiet -50 dB tone
+        g.reset();
+        fill (L, R, juce::Decibels::decibelsToGain (-50.0f), 1000.0f);
+        const float qIn = (float) std::sqrt (std::accumulate (L.begin(), L.end(), 0.0, [] (double a, float x) { return a + (double) x * x; }) / (double) N);
+        g.process (ch, 2, N, 0.80f);
+        const float qOut = (float) std::sqrt (std::accumulate (L.begin(), L.end(), 0.0, [] (double a, float x) { return a + (double) x * x; }) / (double) N);
+        CHECK (qOut < qIn * 0.4f, "high NOISE did not reduce a quiet tone");
+        // zero added latency: impulse stays on the same sample
+        g.reset();
+        std::fill (L.begin(), L.end(), 0.0f); std::fill (R.begin(), R.end(), 0.0f);
+        L[64] = R[64] = 1.0f;
+        g.process (ch, 2, 256, 0.18f);
+        int peakAt = 0; float pk = 0.0f;
+        for (int i = 0; i < 256; ++i) if (std::abs (L[(size_t) i]) > pk) { pk = std::abs (L[(size_t) i]); peakAt = i; }
+        CHECK (peakAt == 64 && pk > 0.9f, "NOISE added latency or crushed an on-threshold impulse");
+        bool finite = std::isfinite (qOut) && std::isfinite (lightRms);
+        CHECK (finite, "NOISE produced a non-finite sample");
+        std::cout << "NOISE: off dB " << juce::Decibels::gainToDecibels (offRms / inRms)
+                  << ", light mid-tone " << juce::Decibels::gainToDecibels (lightRms / inRms)
+                  << " dB, quiet-tone reduction " << juce::Decibels::gainToDecibels (qOut / qIn)
+                  << " dB, impulse @ " << peakAt << std::endl;
     }
 
     // 6) CPU

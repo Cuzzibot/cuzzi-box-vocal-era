@@ -8,6 +8,7 @@ namespace cb::pid
 {
     // Global / I/O
     inline constexpr const char* inTrim   = "inTrim";
+    inline constexpr const char* noise    = "noise";  // one-knob suppressor (0 = off)
     inline constexpr const char* mic      = "mic";
     inline constexpr const char* bypass   = "bypass";
     inline constexpr const char* trackMode = "trackMode"; // low-latency TRACK mode
@@ -129,23 +130,28 @@ namespace cb::pid
 
 namespace cb
 {
-// Retune styles (ms / humanize %). 0 ms = hard snap, ~16 ms pop, ~80 ms natural.
-struct TuneStyle { const char* name; float retuneMs; float humanize; };
-inline constexpr TuneStyle kTuneStyles[] = {
-    { "NATURAL", 80.0f, 30.0f },
-    { "POP",     16.0f, 12.0f },
-    { "HARD",     0.0f,  0.0f },
-};
-inline int matchingTuneStyle (float retuneMs, float humanize) noexcept
+// TIGHTNESS (0-100, stored in tuneSpeed): 0 = light / natural (~100 ms retune),
+// 50 = pop (~16 ms), 100 = hard snap (0 ms). The curve is a power law so the
+// middle of the knob sits at pop. Default 60 is a little tighter than pop.
+inline constexpr float kTuneTightnessGamma = 2.643856189f; // 0.5 ^ g = 0.16
+inline constexpr float kTuneDefaultTightness = 60.0f;      // ~8.8 ms
+
+inline float tightnessToRetuneMs (float tightness01) noexcept
 {
-    int best = -1; float bestD = 12.0f;
-    for (int i = 0; i < 3; ++i)
-    {
-        const float d = std::abs (retuneMs - kTuneStyles[i].retuneMs)
-                      + 0.4f * std::abs (humanize - kTuneStyles[i].humanize);
-        if (d < bestD) { bestD = d; best = i; }
-    }
-    return bestD < 8.0f ? best : -1;
+    tightness01 = std::clamp (tightness01, 0.0f, 1.0f);
+    return 100.0f * std::pow (1.0f - tightness01, kTuneTightnessGamma);
+}
+inline float retuneMsToTightness (float ms) noexcept
+{
+    if (ms <= 0.0f) return 1.0f;
+    const float n = std::clamp (ms, 0.0f, 100.0f) / 100.0f;
+    return 1.0f - std::pow (n, 1.0f / kTuneTightnessGamma);
+}
+// Humanize follows the same gesture: 30 at light, ~13 at pop, 0 at hard.
+inline float tightnessToHumanize01 (float tightness01) noexcept
+{
+    tightness01 = std::clamp (tightness01, 0.0f, 1.0f);
+    return 0.30f * std::pow (1.0f - tightness01, 1.2f);
 }
 
     juce::StringArray micNames();

@@ -32,13 +32,15 @@ inline juce::Rectangle<float> bigLabel (int index)
     return { c.x - 45.0f, c.y - 77.0f, 90.0f, 20.0f };
 }
 
-// deck row: INPUT RIDE WIDTH MIX OUTPUT, then lamp + speaker
+// deck row: NOISE INPUT RIDE WIDTH MIX OUTPUT, then lamp + speaker
+inline constexpr int deckCount = 6;
+inline constexpr int deckNoise = 0, deckInput = 1, deckRide = 2, deckWidth = 3, deckMix = 4, deckOutput = 5;
 inline constexpr float smallKnob = 46.0f;
-inline juce::Point<float> deckKnobCentre (int index) { return { 292.0f + 84.0f * (float) index, 384.0f }; }
+inline juce::Point<float> deckKnobCentre (int index) { return { 268.0f + 70.0f * (float) index, 384.0f }; }
 inline juce::Rectangle<float> deckLabel (int index)
 {
     auto c = deckKnobCentre (index);
-    return { c.x - 40.0f, 340.0f, 80.0f, 16.0f };
+    return { c.x - 34.0f, 340.0f, 68.0f, 16.0f };
 }
 inline juce::Point<float> lampCentre()    { return { 680.0f, 384.0f }; }
 inline juce::Point<float> speakerCentre() { return { 722.0f, 384.0f }; }

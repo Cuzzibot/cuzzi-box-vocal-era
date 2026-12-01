@@ -75,9 +75,10 @@ int main (int argc, char** argv)
     proc.setTuneNoteMask (tuneScaleMask (key, scale));
     setParam (proc, pid::tuneKey, (float) key);
     setParam (proc, pid::tuneScale, (float) scale);
-    if (tune == "natural") { setParam (proc, pid::tuneOn, 1.0f); setParam (proc, pid::tuneSpeed, cb::kTuneStyles[0].retuneMs); setParam (proc, pid::tuneHumanize, cb::kTuneStyles[0].humanize); }
-    else if (tune == "pop") { setParam (proc, pid::tuneOn, 1.0f); setParam (proc, pid::tuneSpeed, cb::kTuneStyles[1].retuneMs); setParam (proc, pid::tuneHumanize, cb::kTuneStyles[1].humanize); }
-    else if (tune == "hard") { setParam (proc, pid::tuneOn, 1.0f); setParam (proc, pid::tuneSpeed, cb::kTuneStyles[2].retuneMs); setParam (proc, pid::tuneHumanize, cb::kTuneStyles[2].humanize); }
+    if (tune == "natural") { setParam (proc, pid::tuneOn, 1.0f); setParam (proc, pid::tuneSpeed, 0.0f); }
+    else if (tune == "pop") { setParam (proc, pid::tuneOn, 1.0f); setParam (proc, pid::tuneSpeed, 50.0f); }
+    else if (tune == "hard") { setParam (proc, pid::tuneOn, 1.0f); setParam (proc, pid::tuneSpeed, 100.0f); }
+    else if (tune.containsOnly ("0123456789.")) { setParam (proc, pid::tuneOn, 1.0f); setParam (proc, pid::tuneSpeed, (float) tune.getDoubleValue()); }
     else if (tune != "keep") setParam (proc, pid::tuneOn, 0.0f);
     if (nofx) { setParam (proc, pid::echo, 0.0f); setParam (proc, pid::space, 0.0f); setParam (proc, pid::width, 0.0f); }
     for (auto& s : sets) setParam (proc, s.upToFirstOccurrenceOf ("=", false, false), s.fromFirstOccurrenceOf ("=", false, false).getFloatValue());

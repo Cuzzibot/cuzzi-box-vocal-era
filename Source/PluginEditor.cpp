@@ -234,7 +234,7 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
         bigSection.push_back (s);
     }
     const std::tuple<const char*, const char*, int> decks[] = {
-        { inTrim, "INPUT", -1 }, { ride, "RIDE", secRide }, { width, "WIDTH", secWidth }, { mix, "MIX", -1 }, { output, "OUTPUT", -1 } };
+        { noise, "NOISE", -1 }, { inTrim, "INPUT", -1 }, { ride, "RIDE", secRide }, { width, "WIDTH", secWidth }, { mix, "MIX", -1 }, { output, "OUTPUT", -1 } };
     for (auto& [id, label, sec] : decks)
     {
         auto k = std::make_unique<MacroKnob> (proc.apvts, id, label, MacroKnob::Style::Deck);
@@ -568,7 +568,7 @@ void VocalEraEditor::refreshWorkflowKeys()
     const char* bigByp[6] = { pid::bypMic, pid::bypDrive, pid::bypSmooth, pid::bypTone, pid::bypEcho, pid::bypSpace };
     for (size_t i = 0; i < bigKnobs.size() && i < 6; ++i)
         bigKnobs[i]->setBypassed (proc.apvts.getRawParameterValue (bigByp[i])->load() > 0.5f);
-    if (deckKnobs.size() > 2) deckKnobs[2]->setBypassed (proc.apvts.getRawParameterValue (pid::bypWidth)->load() > 0.5f);
+    if (deckKnobs.size() > (size_t) L::deckWidth) deckKnobs[(size_t) L::deckWidth]->setBypassed (proc.apvts.getRawParameterValue (pid::bypWidth)->load() > 0.5f);
 }
 
 void VocalEraEditor::setUiScale (float s)
@@ -595,7 +595,7 @@ void VocalEraEditor::resized()
         x = (int) np.getRight() - 8 - 40;
         redoKey.setBounds (x, y, 40, 18); x -= 43;
         undoKey.setBounds (x, y, 40, 18);
-        const auto in = L::deckLabel (0), out = L::deckLabel (4);
+        const auto in = L::deckLabel (L::deckInput), out = L::deckLabel (L::deckOutput);
         inClip.setBounds ((int) in.getCentreX() + 22, (int) in.getY() + 3, 10, 10);
         outClip.setBounds ((int) out.getCentreX() + 28, (int) out.getY() + 3, 10, 10);
     }
@@ -620,7 +620,7 @@ void VocalEraEditor::resized()
     for (size_t i = 0; i < deckKnobs.size(); ++i)
     {
         const auto c = L::deckKnobCentre ((int) i);
-        deckKnobs[i]->setBounds (juce::Rectangle<int> ((int) c.x - 40, 340, 80, (int) c.y - 340 + 24));
+        deckKnobs[i]->setBounds (juce::Rectangle<int> ((int) c.x - 35, 340, 70, (int) c.y - 340 + 24));
     }
 
     const auto tray = L::keyTray();

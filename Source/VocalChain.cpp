@@ -8,6 +8,7 @@ void VocalChain::prepare (double sampleRate, int maxBlockSize, int numChannels)
     maxBlock = std::max (1, maxBlockSize);
     numCh = juce::jlimit (1, 2, numChannels);
 
+    noise.prepare (sr);
     pitch.prepare (sr, maxBlock);
     rider.prepare (sr);
     mic.prepare (sr);
@@ -63,6 +64,7 @@ void VocalChain::setTrackMode (bool track) noexcept
 
 void VocalChain::reset()
 {
+    noise.reset();
     pitch.reset(); rider.reset(); mic.reset(); deesser.reset(); res.reset(); comp.reset(); sat.reset();
     tone.reset(); duckKey.reset(); echo.reset(); space.reset(); width.reset(); limiter.reset(); harm.reset();
     for (auto& b : byp) b.reset();
@@ -113,6 +115,9 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
             meters.inPeak = std::max (meters.inPeak, std::abs (ch[c][i]));
         }
     }
+
+    // 1b) NOISE: one-knob suppressor (0 = off). No added latency.
+    noise.process (ch, nc, n, p.noise);
 
     // TAME key: mono copy before TUNE, read back ~2 ms ahead of the TUNE output
     {

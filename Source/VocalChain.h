@@ -6,6 +6,7 @@
 
 #include "dsp/DspUtil.h"
 #include "dsp/PitchSlot.h"
+#include "dsp/NoiseGate.h"
 #include "dsp/MicModel.h"
 #include "dsp/Dynamics.h"
 #include "dsp/Saturation.h"
@@ -25,8 +26,9 @@ namespace cb
 struct ChainParams
 {
     float inTrimDb = 0.0f;
+    float noise = 0.18f; // 0 = off, 1 = max threshold
     float ride = 0.35f, rideTarget = -18.0f, rideSpeed = 0.5f;
-    bool tuneOn = false; int tuneMask = 0xFFF; float tuneSpeed = 20.0f, tuneHumanize = 0.2f; // retune ms, humanize 0-1
+    bool tuneOn = false; int tuneMask = 0xFFF; float tuneSpeed = 8.8f, tuneHumanize = 0.10f; // retune ms, humanize 0-1 (from tightness)
     int tuneRefMode = 0; float tuneRefCents = 0.0f; // 0 A440, 1 auto (from the singer), 2 manual
     int   mic = 0;      float micProx = 0.5f, micColor = 0.5f;
     bool limitOn = true, echoThrow = false; float limitCeilingDb = -1.0f;
@@ -60,7 +62,7 @@ struct ChainMeters
 };
 
 // The whole Vocal Era signal path. Order (phase 1):
-//  input trim -> TUNE (pitch correction) -> Ride (vocal rider) -> mic model -> Tame (de-ess)
+//  input trim -> NOISE (one-knob suppressor) -> TUNE (pitch correction) -> Ride -> mic model -> Tame (de-ess)
 //  -> Smooth Res (resonance tamer) -> Smooth (comp) -> Drive (4x OS sat)
 //  -> Tone/EQ -> Echo (ducked) -> Space (ducked) -> Width (micro-shift /
 //  doubler / wide) -> Mix -> Output
@@ -94,6 +96,7 @@ private:
     std::vector<float> harmIn;
     bool trackMode = false;
 
+    dsp::NoiseSuppressor noise;
     dsp::PitchSlot pitch;
     dsp::Rider rider;
     dsp::MicModel mic;

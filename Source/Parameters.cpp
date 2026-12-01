@@ -106,6 +106,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     // ---- Main / macro section --------------------------------------------
     addGroup ("main", "Main",
         std::make_unique<APF> (id (pid::inTrim), "Input", juce::NormalisableRange<float> (-24.0f, 24.0f, 0.01f), 0.0f, withUnit ("dB")),
+        std::make_unique<APF> (id (pid::noise), "Noise", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 18.0f, pctAttr()),
         std::make_unique<APC> (id (pid::mic), "Mic", micNames(), 0),
         std::make_unique<APF> (id (pid::drive), "Drive", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 25.0f, pctAttr()),
         std::make_unique<APF> (id (pid::smooth), "Smooth", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 45.0f, pctAttr()),
@@ -211,7 +212,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         std::make_unique<APB> (id (pid::tuneOn), "Tune On", false),
         std::make_unique<APC> (id (pid::tuneKey), "Tune Key", tuneKeyNames(), 0),
         std::make_unique<APC> (id (pid::tuneScale), "Tune Scale", tuneScaleNames(), 1),
-        std::make_unique<APF> (id (pid::tuneSpeed), "Retune", juce::NormalisableRange<float> (0.0f, 200.0f, 0.1f, 0.4f), 20.0f, withUnit ("ms", 0)),
+        std::make_unique<APF> (id (pid::tuneSpeed), "Tightness", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), kTuneDefaultTightness, pctAttr()),
         std::make_unique<APF> (id (pid::tuneHumanize), "Tune Humanize", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 20.0f, pctAttr()),
         std::make_unique<APC> (id (pid::tuneRefMode), "Tune Reference", tuneRefModeNames(), 0),
         std::make_unique<APF> (id (pid::tuneRefCents), "Tune Ref Offset", juce::NormalisableRange<float> (-50.0f, 50.0f, 0.1f), 0.0f, withUnit ("ct")),

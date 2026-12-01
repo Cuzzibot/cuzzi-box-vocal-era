@@ -54,7 +54,7 @@ clear its blocklist and rescan).
 * **Six big knobs:** MIC, DRIVE, SMOOTH (left) and TONE, ECHO, SPACE (right). Click a knob's label to open
   that section's detail screen with its real controls and a **BYPASS** switch. A bypassed section shows
   **OFF** on its label.
-* **Deck row:** INPUT, RIDE (vocal rider), WIDTH, MIX (dry/wet), OUTPUT. The small red lamps next to INPUT
+* **Deck row:** NOISE, INPUT, RIDE (vocal rider), WIDTH, MIX (dry/wet), OUTPUT. The small red lamps next to INPUT
   and OUTPUT are **clip lamps**: they latch when the signal hits full scale. Click to clear.
 * **Red jewel:** power (lit = on, click to bypass the whole plug-in; timing stays the same).
 * **Speaker:** UI sounds on/off (only heard while the transport is stopped).
@@ -82,11 +82,12 @@ EASY (home), EQ (drag the 8 EQ nodes), METER, ADV (every control), PRESETS.
 
 ## 5. The chain, stage by stage
 
-Signal order: INPUT > TUNE (+ HARMONY) > RIDE > MIC > TAME (de-ess) > SMOOTH (resonance tamer +
+Signal order: INPUT > NOISE > TUNE (+ HARMONY) > RIDE > MIC > TAME (de-ess) > SMOOTH (resonance tamer +
 compressor) > DRIVE > TONE / EQ > ECHO > SPACE > WIDTH > MIX > OUTPUT > FINAL limiter.
 
 | Stage | What it does | Main controls |
 | --- | --- | --- |
+| NOISE | One-knob suppressor at the very start of the chain. 0 is off. A light default tucks hiss and room between phrases; fast attack, a short hold and a smooth release so breaths and tails are not chopped. Adds no latency. | Amount (0 = off) |
 | RIDE | Rides the level before everything else, like a fader hand | AMOUNT, TARGET, SPEED |
 | MIC | Six mic characters (our own voicings) | MODEL, PROXIMITY, COLOR |
 | TAME | De-esser that follows your S sounds | AMOUNT, FREQ (or AUTO), RANGE, SENS, BAND, LISTEN, S-PROTECT |
@@ -107,7 +108,7 @@ compressor) > DRIVE > TONE / EQ > ECHO > SPACE > WIDTH > MIX > OUTPUT > FINAL li
 
 * Open with the round **TUNE** button. Set the key and scale, or press **AUTO KEY** while the beat plays
   (route the beat to the plug-in's sidechain for best results; without it, it listens to the vocal).
-* **RETUNE** (milliseconds: 0 = hard snap, 16 = pop, 80+ = natural), **HUMANIZE** (keeps vibrato and drift), **NATURAL / POP / HARD** styles, **REF** (A440 by default; AUTO
+* **TIGHTNESS** (one knob: left = light / natural, about 100 ms; middle ≈ pop; right = hard snap at 0 ms), **REF** (A440 by default; AUTO
   follows a singer who is consistently sharp or flat, e.g. +46 cents, so the take stays in tune with
   itself).
 * **FIX MY TUNE:** sing for about 8 seconds; it finds key, reference, speed and humanize for your take.

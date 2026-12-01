@@ -1,7 +1,8 @@
 # Release notes
 
 ## 0.1.0 (pre-release, private) - Nov 30, 2026
-- TUNE: retune speed is now milliseconds (0 = hard snap, 16 = pop, 80+ = natural) with NATURAL / POP / HARD styles. A440 is the default reference; AUTO no longer treats a singer who is simply ~13 cents off as a new concert pitch. Pitch detection is more octave-stable, with chromatic fallback, sibilant passthrough and light formant compensation.
+- NOISE: one-knob suppressor at the start of the chain (0 = off, default a light amount). Fast attack, hold and a smooth release so breaths and tails are not chopped.
+- TUNE: one TIGHTNESS knob (light ~100 ms, middle ≈ pop ~16 ms, far right = hard snap at 0 ms). Older sessions that stored retune speed in milliseconds (or the earlier 0-100 amount) are converted. A440 is the default reference; AUTO no longer treats a singer who is simply ~13 cents off as a new concert pitch.
 
 First complete build of Cuzzi Box Vocal Era. Not for public distribution yet (see LICENSE-NOTES.md).
 
@@ -13,7 +14,7 @@ First complete build of Cuzzi Box Vocal Era. Not for public distribution yet (se
   (Tube / Tape / Console), tone + 8-band EQ, tape echo (wow, THROW, TAP), Plate / Spring / Room reverb,
   doubler / width, true-peak FINAL limiter (-1 dBTP).
 * Eras: 70s roots dub, 80s soul, 90s R&B, 2000s, modern trap. 10 factory presets.
-* TUNE pitch correction with SPEED, HUMANIZE, REF (follows a consistently sharp/flat singer), AUTO KEY,
+* TUNE pitch correction with a TIGHTNESS knob (light to hard snap), REF (A440 by default), AUTO KEY,
   FIX MY TUNE, AUTO-FIX, custom scale, MIDI notes / MIDI scale.
 * HARMONY: +3rd, +5th, both, octave up / down; follows the key, keeps the voice's tone.
 * Echo and reverb duck while you sing.

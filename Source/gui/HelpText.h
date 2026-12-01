@@ -9,6 +9,7 @@ namespace cb::ui
 inline juce::String plainHelp (const juce::String& paramId, const juce::String& fallback = {})
 {
     static const std::map<juce::String, const char*> help {
+        { "noise", "NOISE: one-knob suppressor at the start of the chain. 0 is off; turn up to tuck down hiss and room between phrases, without chopping breaths." },
         { "inTrim",   "INPUT: how loud your vocal comes in. Aim for the meter to sit mid-scale; MAKE IT SOUND GOOD sets it for you." },
         { "mic",      "MIC: picks a microphone character (tube, ribbon, dynamic, broadcast, bright, phone)." },
         { "micProx",  "PROXIMITY: how close the mic sounds. More = bassier and more intimate." },
@@ -60,7 +61,7 @@ inline juce::String plainHelp (const juce::String& paramId, const juce::String& 
         { "mix",      "MIX: blend between your dry vocal (0) and the full chain (100)." },
         { "output",   "OUTPUT: final level. The safety ceiling stops it from clipping." },
         { "tuneOn",   "TUNE: pitch correction on/off." },
-        { "tuneSpeed","RETUNE: time to pull a note in, in milliseconds. 0 = hard snap (robotic), 16 = pop, 80+ = natural." },
+        { "tuneSpeed","TIGHTNESS: one knob from light and natural (about 100 ms) through pop in the middle to a hard snap at the far right (0 ms)." },
         { "tuneHumanize", "HUMANIZE: leaves small natural drift alone." },
         { "tuneRefMode", "REF: A440 (standard). AUTO only follows a recording that is clearly off concert pitch (about 25 cents+). MANUAL sets an offset in cents." },
         { "trackMode","TRACK: low-latency mode for recording through the plug-in." },
