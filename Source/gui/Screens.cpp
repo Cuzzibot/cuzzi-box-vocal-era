@@ -43,13 +43,13 @@ void TabbedGlass::paintHeader (juce::Graphics& g, int activeTab, VocalEraProcess
 
     g.setFont (ui (11.0f, false));
     g.setColour (col::phosphorDim.brighter (0.3f));
-    g.drawText (getEra (proc.getCurrentEra()).name, row.withTrimmedLeft (150.0f).withTrimmedRight (150.0f),
+    g.drawText (getEra (proc.getCurrentEra()).name, row.withTrimmedLeft (190.0f).withTrimmedRight (150.0f),
                 juce::Justification::centred, false);
 }
 
 bool TabbedGlass::handleTabClick (juce::Point<float> p)
 {
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
         if (tabHits[(size_t) i].expanded (2.0f).contains (p))
         {
             if (onTab) onTab (i);
@@ -262,7 +262,7 @@ void EqScreen::paint (juce::Graphics& g)
         }
     }
 
-    paintHeader (g, 0, proc);
+    paintHeader (g, 1, proc);
 
     // readout for the selected / hovered band
     const int show = dragging >= 0 ? dragging : (hover >= 0 ? hover : selected);
@@ -387,7 +387,7 @@ void MeterScreen::paint (juce::Graphics& g)
 {
     auto r = getLocalBounds().toFloat();
     drawGlass (g, r);
-    paintHeader (g, 1, proc);
+    paintHeader (g, 2, proc);
     auto inner = r.reduced (16.0f, 8.0f).withTrimmedTop (24.0f);
 
     // era scale with needle

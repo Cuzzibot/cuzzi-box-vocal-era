@@ -13,13 +13,13 @@ namespace cb::ui
 class TabbedGlass : public juce::Component
 {
 public:
-    std::function<void (int)> onTab;   // 0 EQ, 1 METER, 2 ADV
+    std::function<void (int)> onTab;   // 0 EASY, 1 EQ, 2 METER, 3 ADV
     void paintOverChildren (juce::Graphics&) override;
 
 protected:
     void paintHeader (juce::Graphics&, int activeTab, VocalEraProcessor&);
     bool handleTabClick (juce::Point<float>);
-    std::array<juce::Rectangle<float>, 3> tabHits;
+    std::array<juce::Rectangle<float>, 4> tabHits;
 };
 
 //==============================================================================

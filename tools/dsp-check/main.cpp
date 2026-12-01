@@ -12,6 +12,7 @@
 #include "Parameters.h"
 #include "Parameters.h"
 #include "Eras.h"
+#include "Presets.h"
 #include "dsp/Width.h"
 #include "dsp/Dynamics.h"
 
@@ -642,6 +643,144 @@ int main()
         CHECK (sing35 - sing0 < -4.0f, "Auto-duck: wet not dipping while singing");
         CHECK (gap35 - gap0 > -2.5f, "Auto-duck: wet not blooming back in the gaps");
         CHECK (earlySlow < earlyFast - 2.0f, "Auto-duck: RELEASE has no audible effect");
+    }
+
+    // 5i) ANALYZE ("Make my vocal sound good"): gain staging makes quiet and
+    //     hot takes land at the same level, sibilant takes get more TAME, the
+    //     key is found, and UNDO restores everything
+    {
+        const float fs = 48000.0f;
+        auto makeTake = [fs] (float levelDb, float sibAmount, float cents)
+        {
+            juce::Random r (5);
+            std::vector<float> y;
+            const int melody[] = { 65, 68, 72, 70, 67, 65, 63, 65, 68, 67, 65, 72, 70, 68 };
+            float ph = 0.0f, hpPrev = 0.0f;
+            const float g = juce::Decibels::decibelsToGain (levelDb) * 2.0f;
+            for (int rep = 0; rep < 2; ++rep)
+                for (int m : melody)
+                {
+                    const int len = (int) (0.42f * fs);
+                    for (int i = 0; i < len; ++i)
+                    {
+                        const float t = (float) i / fs;
+                        const float f0 = 440.0f * std::pow (2.0f, ((float) (m - 12) - 69.0f + cents * 0.01f) / 12.0f);
+                        ph += 2.0f * juce::MathConstants<float>::pi * f0 / fs;
+                        if (ph > 6.2831853f) ph -= 6.2831853f;
+                        float v = 0.0f;
+                        for (int h = 1; h <= 10; ++h) v += 0.3f / (float) h * std::sin (ph * (float) h);
+                        float env = std::min (1.0f, std::min (t, 0.42f - t) / 0.02f);
+                        // an "S" at the start of every other note: high-passed noise
+                        if (t < 0.08f && (m % 2) == 1) { const float n = r.nextFloat() * 2.0f - 1.0f; const float hp = n - hpPrev; hpPrev = n; v = v * 0.2f + sibAmount * hp; env = 1.0f; }
+                        y.push_back (g * v * env);
+                    }
+                    for (int i = 0; i < (int) (0.08f * fs); ++i) y.push_back (0.0f);
+                }
+            return y;
+        };
+        auto analyseTake = [fs] (VocalEraProcessor& p, const std::vector<float>& take)
+        {
+            p.startAnalyze();
+            for (size_t pos = 0; pos + 256 <= take.size(); pos += 256)
+            {
+                juce::AudioBuffer<float> buf (2, 256);
+                for (int i = 0; i < 256; ++i) { buf.setSample (0, i, take[pos + (size_t) i]); buf.setSample (1, i, take[pos + (size_t) i]); }
+                juce::MidiBuffer m; p.processBlock (buf, m);
+            }
+            return p.finishAnalyze();
+        };
+        auto outRms = [] (VocalEraProcessor& p, const std::vector<float>& take)
+        {
+            double e = 0.0; long n = 0;
+            for (size_t pos = 0; pos + 256 <= take.size(); pos += 256)
+            {
+                juce::AudioBuffer<float> buf (2, 256);
+                for (int i = 0; i < 256; ++i) { buf.setSample (0, i, take[pos + (size_t) i]); buf.setSample (1, i, take[pos + (size_t) i]); }
+                juce::MidiBuffer m; p.processBlock (buf, m);
+                if (pos > 48000) for (int i = 0; i < 256; ++i) { const double v = buf.getSample (0, i); e += v * v; ++n; }
+            }
+            return (float) juce::Decibels::gainToDecibels (std::sqrt (e / std::max (1L, n)));
+        };
+        auto param = [] (VocalEraProcessor& p, const char* id) { return p.apvts.getRawParameterValue (id)->load(); };
+        struct R { float trim, tame, out, outBefore; juce::String key; };
+        auto run = [&] (float levelDb, float sib, float cents)
+        {
+            VocalEraProcessor p;
+            p.prepareToPlay (fs, 256);
+            p.loadEra (2);
+            setParam (p, cb::pid::echo, 0.0f); setParam (p, cb::pid::space, 0.0f);
+            const auto take = makeTake (levelDb, sib, cents);
+            const float before = outRms (p, take);
+            const auto& st = analyseTake (p, take);
+            R r { param (p, cb::pid::inTrim), param (p, cb::pid::tame), outRms (p, take), before, {} };
+            if (st.key.ok) r.key = cb::dsp::KeyDetector::name (st.key.candidates[0], true);
+            std::cout << "Analyze take @" << levelDb << " dBFS (S " << sib << ", " << cents << " ct): trim " << r.trim << " dB, tame "
+                      << r.tame << "%, key " << r.key << ", REF mode " << param (p, cb::pid::tuneRefMode) << ", output "
+                      << r.outBefore << " -> " << r.out << " dBFS  [" << p.analyzeSummary() << "]" << std::endl;
+            CHECK (st.ok, "Analyze: no result");
+            CHECK (p.canUndoAnalyze(), "Analyze: no undo point");
+            p.undoAnalyze();
+            CHECK (std::abs (param (p, cb::pid::inTrim) - 0.0f) < 0.01f, "Analyze: UNDO did not restore INPUT");
+            return r;
+        };
+        const R quiet = run (-38.0f, 0.4f, 0.0f), hot = run (-10.0f, 0.4f, 0.0f), sibilant = run (-22.0f, 1.6f, 0.0f), dull = run (-22.0f, 0.05f, 0.0f);
+        const R detuned = run (-22.0f, 0.4f, 46.0f);
+        std::cout << "Analyze gain staging: output spread " << std::abs (quiet.outBefore - hot.outBefore) << " dB before -> "
+                  << std::abs (quiet.out - hot.out) << " dB after" << std::endl;
+        CHECK (std::abs (quiet.out - hot.out) < 2.0f, "Analyze: quiet and hot takes do not end up at a similar level");
+        CHECK (quiet.trim > hot.trim + 20.0f, "Analyze: gain staging does not compensate the level difference");
+        CHECK (sibilant.tame > dull.tame + 15.0f, "Analyze: sibilant take not given more TAME");
+        CHECK (quiet.key.contains ("F MIN") || quiet.key.contains ("AB MAJ") || quiet.key.contains ("Ab MAJ"), "Analyze: key not found");
+        juce::ignoreUnused (detuned);
+    }
+
+    // 5j) Starter presets + EASY macros: everything loads, stays finite and
+    //     bounded; CLEAN up reduces the sibilant band; TUNE macro engages tune
+    {
+        VocalEraProcessor p;
+        p.prepareToPlay (48000.0, 256);
+        for (int i = 0; i < cb::getNumStarterPresets(); ++i)
+        {
+            p.loadStarterPreset (i);
+            bool finite;
+            const float pk = runNoise (p, 2, 256, 120, rng, finite);
+            CHECK (finite && pk < 8.0f, "Preset " << cb::getStarterPreset (i).name << " problem, peak " << pk);
+            CHECK (p.getCurrentPreset() == i, "Preset index not tracked");
+        }
+        std::cout << "Starter presets: " << cb::getNumStarterPresets() << " loaded and run" << std::endl;
+        auto hfRatio = [&] (float clean)
+        {
+            VocalEraProcessor q;
+            q.prepareToPlay (48000.0, 256);
+            q.loadEra (2);
+            setParam (q, cb::pid::echo, 0.0f); setParam (q, cb::pid::space, 0.0f); setParam (q, cb::pid::width, 0.0f);
+            setParam (q, cb::pid::easyClean, clean);
+            juce::Random r (9);
+            cb::dsp::Biquad hp; hp.set (cb::dsp::FType::HighPass, 48000.0, 5000.0, 0.7);
+            double eh = 0.0, ea = 0.0;
+            for (int b = 0; b < 400; ++b)
+            {
+                juce::AudioBuffer<float> buf (2, 256);
+                for (int i = 0; i < 256; ++i)
+                {
+                    const float t = (float) (b * 256 + i) / 48000.0f;
+                    float v = 0.25f * std::sin (2.0f * juce::MathConstants<float>::pi * 220.0f * t) + 0.08f * std::sin (2.0f * juce::MathConstants<float>::pi * 660.0f * t);
+                    if ((b / 25) % 3 == 0) v += 0.15f * (r.nextFloat() * 2.0f - 1.0f);
+                    buf.setSample (0, i, v); buf.setSample (1, i, v);
+                }
+                juce::MidiBuffer m; q.processBlock (buf, m);
+                if (b > 40) for (int i = 0; i < 256; ++i) { const float v = buf.getSample (0, i); const float h = hp.process (v, 0); eh += h * h; ea += v * v; }
+            }
+            return (float) (10.0 * std::log10 (eh / ea));
+        };
+        const float h50 = hfRatio (50.0f), h100 = hfRatio (100.0f);
+        std::cout << "EASY CLEAN 50 -> 100: >5 kHz share " << h50 << " -> " << h100 << " dB" << std::endl;
+        CHECK (h100 < h50 - 1.0f, "EASY CLEAN does not reduce the sibilant band");
+        setParam (p, cb::pid::easyTune, 60.0f);
+        setParam (p, cb::pid::easyClean, 100.0f); setParam (p, cb::pid::easyWarm, 0.0f); setParam (p, cb::pid::easyBig, 100.0f); setParam (p, cb::pid::easySpace, 100.0f);
+        bool finite;
+        const float pk = runNoise (p, 2, 256, 200, rng, finite);
+        CHECK (finite && pk < 8.0f, "EASY macro extremes problem");
     }
 
     // 6) CPU

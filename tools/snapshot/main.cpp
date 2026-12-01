@@ -4,6 +4,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "Parameters.h"
+#include "gui/HelpText.h"
 
 int main (int argc, char** argv)
 {
@@ -62,12 +63,37 @@ int main (int argc, char** argv)
     editor->skipBoot();
     settle (20);
 
+    // first-run walkthrough (step 2) over the EASY screen
+    editor->showFirstRunGuide (true);
+    editor->getFirstRunGuide().setStep (1);
+    settle (10);
+    ok &= write (*editor, "vocal-era-gui-firstrun.png", 1.0f);
+    editor->showFirstRunGuide (false);
+    editor->setGuideVisible (false);
+
+    // EASY home: a starter preset + macros
+    proc.loadStarterPreset (3);        // 90s R&B
+    if (auto* prm = proc.apvts.getParameter (cb::pid::easyWarm)) prm->setValueNotifyingHost (prm->convertTo0to1 (65.0f));
+    if (auto* prm = proc.apvts.getParameter (cb::pid::easySpace)) prm->setValueNotifyingHost (prm->convertTo0to1 (70.0f));
+    if (auto* prm = proc.apvts.getParameter (cb::pid::easyTune)) prm->setValueNotifyingHost (prm->convertTo0to1 (30.0f));
+    editor->showDialScreen (VocalEraEditor::kEasy, false);
+    settle (100); // let the toasts fade
+    ok &= write (*editor, "vocal-era-gui.png", 1.0f);
+    ok &= write (*editor, "vocal-era-gui@2x.png", 2.0f);
+
+    // GUIDE on, hovering SPACE
+    editor->setGuideVisible (true);
+    editor->getGuideStrip().setHoverText (cb::ui::plainHelp ("space"));
+    settle (5);
+    ok &= write (*editor, "vocal-era-gui-guide.png", 1.0f);
+    editor->setGuideVisible (false);
+
     proc.loadEra (2);                  // 90s R&B
+    editor->showDialScreen (VocalEraEditor::kEq, false);
     settle (10);
     editor->getEqScreen().select (3);  // show a band readout
     settle (25);
-    ok &= write (*editor, "vocal-era-gui.png", 1.0f);
-    ok &= write (*editor, "vocal-era-gui@2x.png", 2.0f);
+    ok &= write (*editor, "vocal-era-gui-eq.png", 1.0f);
 
     editor->showDialScreen (VocalEraEditor::kMeter, false);
     settle (10);

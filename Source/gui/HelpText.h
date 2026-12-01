@@ -1,0 +1,48 @@
+#pragma once
+
+#include <juce_core/juce_core.h>
+#include <map>
+
+namespace cb::ui
+{
+// Plain-language help for every user-facing control (tooltips + GUIDE line).
+inline juce::String plainHelp (const juce::String& paramId, const juce::String& fallback = {})
+{
+    static const std::map<juce::String, const char*> help {
+        { "inTrim",   "INPUT: how loud your vocal comes in. Aim for the meter to sit mid-scale; MAKE IT SOUND GOOD sets it for you." },
+        { "mic",      "MIC: picks a microphone character (tube, ribbon, dynamic, broadcast, bright, phone)." },
+        { "micProx",  "PROXIMITY: how close the mic sounds. More = bassier and more intimate." },
+        { "micColor", "COLOR: how strongly the mic's character is applied." },
+        { "drive",    "DRIVE: tape/tube warmth and grit. A little thickens, a lot distorts." },
+        { "smooth",   "SMOOTH: evens out loud and quiet words (compression)." },
+        { "tame",     "TAME: turns down harsh S and SH sounds (de-esser)." },
+        { "smoothRes","RES: removes ringing, honky resonances in the voice." },
+        { "toneTilt", "TONE: left = darker, right = brighter." },
+        { "warmth",   "WARMTH: low-mid body. More = fuller, less = thinner." },
+        { "presence", "PRESENCE: helps words cut through the beat." },
+        { "air",      "AIR: sparkle on the very top." },
+        { "hpf",      "LOW CUT: removes rumble and boominess below the voice." },
+        { "echo",     "ECHO: tape echo amount. It ducks under your words and repeats in the gaps." },
+        { "echoTime", "TIME: echo delay in ms (when SYNC is off)." },
+        { "echoFeedback", "FDBK: how many times the echo repeats." },
+        { "echoDuck", "DUCK: how much the echo dips while you sing." },
+        { "space",    "SPACE: reverb amount. It ducks under your words and blooms in the gaps." },
+        { "spaceDecay", "DECAY: how long the reverb rings." },
+        { "spacePreDelay", "PRE-DELAY: a short gap before the reverb starts, keeps words clear." },
+        { "spaceDuck", "DUCK: how much the reverb dips while you sing." },
+        { "duckRelease", "RELEASE: how fast reverb and echo come back after you stop singing." },
+        { "spaceLowCut", "LOW CUT: keeps the reverb out of the low end so the mix stays clear." },
+        { "width",    "WIDTH: makes the vocal wider (micro shift, doubler or stereo widening)." },
+        { "ride",     "RIDE: automatically rides the level so quiet lines come up and loud ones go down." },
+        { "mix",      "MIX: blend between your dry vocal (0) and the full chain (100)." },
+        { "output",   "OUTPUT: final level. The safety ceiling stops it from clipping." },
+        { "tuneOn",   "TUNE: pitch correction on/off." },
+        { "tuneSpeed","SPEED: how fast notes are pulled in tune. Low = natural, high = hard snap." },
+        { "tuneHumanize", "HUMANIZE: leaves small natural drift alone." },
+        { "tuneRefMode", "REF: A440 standard tuning, AUTO follows your own tuning, MANUAL sets it in cents." },
+        { "trackMode","TRACK: low-latency mode for recording through the plug-in." },
+    };
+    auto it = help.find (paramId);
+    return it != help.end() ? juce::String (it->second) : fallback;
+}
+} // namespace cb::ui

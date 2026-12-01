@@ -15,6 +15,32 @@ reverb low cut, a low-latency TRACK mode for recording through the plug-in,
 and auto-ducking with a RELEASE control and GR meters on the echo/reverb
 returns. **Next:** see the roadmap in `docs/ROADMAP.md`. Offline listening-test renders live in `docs/audio-tests/`.
 
+### Beginner-first: EASY screen (default)
+* Opens on **EASY**: starter presets (`<` `>`: Roots Dub, Roots Dub Throws,
+  80s Soul, 90s R&B, Clean Lead, 2000s, Modern Trap, Rap Upfront, Dreamy,
+  Ike Sound) and five plain macros: **CLEAN** (less S + harshness), **WARM**
+  (body + colour), **BIG** (wide + upfront), **SPACE** (reverb + echo),
+  **TUNE** (0 = off, low = natural, high = hard snap). The macros are offsets
+  on top of the full chain (centre = no change), automatable and saved.
+* **MAKE IT SOUND GOOD**: listens to ~8 s of the playing vocal, then sets
+  input gain staging (active level to ~-20 dBFS, peaks under -3 dBFS), rider,
+  smoothing, de-ess (TAME), low cut, presence/air, tune key + REF (Auto Key on
+  the same audio), natural TUNE, and ducked space. One **UNDO** restores
+  everything. Analysis runs off the audio thread.
+* **GUIDE** key (bottom): a plain-words line in the screen explains whatever
+  you hover, otherwise gives live tips from the input (peaking hot, too quiet,
+  lots of S, output at the ceiling, key found but TUNE off, reverb muddying the
+  low end). Saved with the session.
+* **First-run walkthrough** (6 steps: record, Make it sound good, pick an
+  era, shape with 3 macros, add space, export). Non-blocking, SKIP any time;
+  GUIDE turns off after it (global setting).
+* Every chain stage is inside: EQ (low cut, warmth, presence, air, 4 bands),
+  de-ess, resonance tamer, compressor, saturation, tune, echo, reverb,
+  doubler/width, rider, and an output safety ceiling, so no other plug-in is
+  needed. ADV / the tabs open the full controls.
+
+![EASY](docs/vocal-era-gui.png) ![Guide](docs/vocal-era-gui-guide.png)
+
 ### The panel
 * **6 big knobs:** MIC (steps through the 6 mic models), DRIVE, SMOOTH |
   TONE (dark/bright tilt), ECHO, SPACE. **Deck row:** INPUT, RIDE (vocal
@@ -22,7 +48,7 @@ returns. **Next:** see the roadmap in `docs/ROADMAP.md`. Offline listening-test 
 * Click a knob's label to open its detail in the screen (MIC, DRIVE, SMOOTH
   incl. mode Opto/FET/Vox + Tame + Res, TONE, ECHO, SPACE, RIDE, WIDTH). BACK or
   ESC returns.
-* **Screen modes:** boot screen on open, EQ (home), METER, TUNE, ADV
+* **Screen modes:** boot screen on open, EASY (home), EQ, METER, TUNE, ADV
   (full Advanced panel). Tabs sit top-left in the screen.
 * **EQ screen:** the real response curve of the tone section with 8 draggable
   nodes (Low Cut, Warmth, EQ1-4, Presence, Air). Drag = freq/gain, Shift =
@@ -165,7 +191,10 @@ Linux VST3, pluginval strictness 10 + auval on each).
   >18 dB at 400 Hz, 2 kHz unchanged), TRACK mode (latency < 5 ms, dry path
   aligned in both modes, click-free live switching, short-window TUNE lands
   within ~1 ct at 440 Hz and 110 Hz), auto-duck (wet -10 dB while singing,
-  back within ~1.6 dB in the gaps, RELEASE audibly changes the recovery), extreme + random parameter fuzz with odd block sizes, all
+  back within ~1.6 dB in the gaps, RELEASE audibly changes the recovery), Analyze (a -38 dBFS and a -10 dBFS
+  take land within 2 dB of each other after MAKE IT SOUND GOOD, sibilant takes
+  get more TAME, key found, +46 ct take gets REF AUTO, UNDO restores), starter
+  presets + EASY macro extremes finite, CLEAN reduces the >5 kHz share, extreme + random parameter fuzz with odd block sizes, all
   finite and bounded. About 3% of one core for stereo 48 kHz (Modern Trap).
 
 ## Stubbed / rough in phase 1

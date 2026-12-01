@@ -2,6 +2,7 @@
 #include "PluginEditor.h"
 #include "Parameters.h"
 #include "Eras.h"
+#include "Presets.h"
 
 using namespace cb;
 
@@ -46,6 +47,8 @@ VocalEraProcessor::VocalEraProcessor()
     raw.tuneOn = get (pid::tuneOn); raw.tuneSpeed = get (pid::tuneSpeed); raw.tuneHumanize = get (pid::tuneHumanize);
     raw.tuneRefMode = get (pid::tuneRefMode); raw.tuneRefCents = get (pid::tuneRefCents);
     raw.trackMode = get (pid::trackMode); raw.duckRelease = get (pid::duckRelease);
+    raw.easyClean = get (pid::easyClean); raw.easyWarm = get (pid::easyWarm); raw.easyBig = get (pid::easyBig);
+    raw.easySpace = get (pid::easySpace); raw.easyTune = get (pid::easyTune);
 
     bypassParam = apvts.getParameter (pid::bypass);
 
@@ -57,6 +60,7 @@ VocalEraProcessor::VocalEraProcessor()
     opts.osxLibrarySubFolder = "Application Support";
     globalSettings = std::make_unique<juce::PropertiesFile> (opts);
     uiSoundsEnabled.store (globalSettings->getBoolValue ("uiSounds", true));
+    guideOn.store (! globalSettings->getBoolValue ("firstRunDone", false)); // guide on until the walkthrough is done
     if (! apvts.state.hasProperty ("tuneNotes"))
         apvts.state.setProperty ("tuneNotes", tuneScaleMask (0, 1), nullptr);
 
@@ -93,6 +97,10 @@ void VocalEraProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 
     uiSounds.prepare (sampleRate);
     keyDetector.prepare (sampleRate);
+    analyzer.prepare (sampleRate);
+    sibHp.set (cb::dsp::FType::HighPass, sampleRate, 5000.0, 0.707);
+    sibHp.reset();
+    sibE = allE = rmsE = peakHold = 0.0f;
     bypassDelay.setSize (2, chain.getMaxLatencySamples() + 1, false, true, false);
     bypassDelay.clear();
     bypassWritePos = 0;
@@ -195,6 +203,44 @@ void VocalEraProcessor::updateParams() noexcept
     p.mix = getP (raw.mix) * 0.01f;
     p.outputDb = getP (raw.output);
     p.bypass = getP (raw.bypass) > 0.5f;
+    applyEasyMacros (p);
+}
+
+// EASY macros: plain-language offsets on top of whatever the era / Advanced
+// settings are (50 = no change), so they never fight the full controls.
+void VocalEraProcessor::applyEasyMacros (cb::ChainParams& p) const noexcept
+{
+    auto bip = [this] (std::atomic<float>* a) { return juce::jlimit (-1.0f, 1.0f, (getP (a) - 50.0f) / 50.0f); };
+    auto c01 = [] (float v) { return juce::jlimit (0.0f, 1.0f, v); };
+    auto cb1 = [] (float v) { return juce::jlimit (-1.0f, 1.0f, v); };
+    const float clean = bip (raw.easyClean), warm = bip (raw.easyWarm), big = bip (raw.easyBig), space = bip (raw.easySpace);
+
+    // CLEAN: less S, fewer harsh resonances, a little more low cut and control
+    p.tame = c01 (p.tame + 0.35f * clean);
+    p.smoothRes = c01 (p.smoothRes + 0.30f * clean);
+    p.tone.hpfHz = juce::jlimit (20.0f, 400.0f, p.tone.hpfHz * std::exp2 (0.7f * clean));
+    p.smooth = c01 (p.smooth + 0.12f * clean);
+    // WARM: low-mid body + colour, softer top
+    p.tone.warmth = cb1 (p.tone.warmth + 0.45f * warm);
+    p.drive = c01 (p.drive + 0.25f * warm);
+    p.tone.air = cb1 (p.tone.air - 0.25f * warm);
+    p.tone.tilt = cb1 (p.tone.tilt - 0.25f * warm);
+    // BIG: width, density and a lift in presence/air
+    p.width = c01 (p.width + 0.35f * big);
+    p.smooth = c01 (p.smooth + 0.18f * big);
+    p.tone.presence = cb1 (p.tone.presence + 0.20f * big);
+    p.tone.air = cb1 (p.tone.air + 0.20f * big);
+    // SPACE: reverb + echo together
+    p.space = c01 (p.space + 0.40f * space);
+    p.echo = c01 (p.echo + 0.30f * space);
+    // TUNE: 0 = as set in Advanced; above 0 = on, amount = speed
+    const float tune = getP (raw.easyTune) * 0.01f;
+    if (tune > 0.005f)
+    {
+        p.tuneOn = true;
+        p.tuneSpeed = tune;
+        p.tuneHumanize = juce::jlimit (0.0f, 1.0f, 0.45f - 0.4f * tune);
+    }
 }
 
 void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -232,6 +278,9 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
 
     const int nc = juce::jlimit (1, 2, juce::jmin (buffer.getNumChannels(), numOut));
     const int total = buffer.getNumSamples();
+    if (analyzer.isListening())
+        analyzer.push (buffer.getArrayOfReadPointers(), nc, total);
+    updateInputStats (buffer.getReadPointer (0), total);
     auto* const* ch = buffer.getArrayOfWritePointers();
 
     ChainMeters m;
@@ -267,6 +316,32 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     auto holdMin = [] (std::atomic<float>& a, float v) { if (v < a.load()) a.store (v); };
     holdMin (meters.echoDuckDb, m.echoDuckDb);
     holdMin (meters.spaceDuckDb, m.spaceDuckDb);
+}
+
+// Live input stats for GUIDE: peak (held ~2 s), RMS and sibilance ratio
+// (energy above 5 kHz vs broadband), smoothed over ~300 ms. Cheap, no allocation.
+void VocalEraProcessor::updateInputStats (const float* x, int n) noexcept
+{
+    if (n <= 0) return;
+    const double sr = getSampleRate() > 0.0 ? getSampleRate() : 48000.0;
+    const float k = std::exp (-(float) n / (float) (0.3 * sr));
+    float pk = 0.0f, e = 0.0f, es = 0.0f;
+    for (int i = 0; i < n; ++i)
+    {
+        const float v = x[i];
+        pk = std::max (pk, std::abs (v));
+        e += v * v;
+        const float h = sibHp.process (v, 0);
+        es += h * h;
+    }
+    e /= (float) n; es /= (float) n;
+    rmsE = k * rmsE + (1.0f - k) * e;
+    allE = k * allE + (1.0f - k) * e;
+    sibE = k * sibE + (1.0f - k) * es;
+    peakHold = std::max (pk, peakHold * std::exp (-(float) n / (float) (2.0 * sr)));
+    inputStats.peakDb.store (juce::Decibels::gainToDecibels (peakHold, -100.0f));
+    inputStats.rmsDb.store (juce::Decibels::gainToDecibels (std::sqrt (rmsE), -100.0f));
+    if (allE > 1.0e-7f) inputStats.sibDb.store (10.0f * std::log10 ((sibE + 1.0e-12f) / allE));
 }
 
 // TRACK (low latency) <-> MIX switch. The block that sees the change is faded
@@ -326,6 +401,11 @@ void VocalEraProcessor::loadEra (int index)
     currentEra.store (index);
     applyEra (apvts, index);
     apvts.state.setProperty ("era", index, nullptr);
+    int preset = -1; // the plain starter preset for this era
+    for (int i = 0; i < cb::getNumStarterPresets() && preset < 0; ++i)
+        if (cb::getStarterPreset (i).era == index) preset = i;
+    currentPreset.store (preset);
+    apvts.state.setProperty ("preset", preset, nullptr);
 }
 
 void VocalEraProcessor::getStateInformation (juce::MemoryBlock& destData)
@@ -346,6 +426,8 @@ void VocalEraProcessor::setStateInformation (const void* data, int sizeInBytes)
             apvts.replaceState (tree);
             currentEra.store (juce::jlimit (0, getNumEras() - 1, (int) tree.getProperty ("era", 2)));
             tuneMaskAtomic.store (getTuneNoteMask());
+            currentPreset.store ((int) tree.getProperty ("preset", -1));
+            if (tree.hasProperty ("guide")) guideOn.store ((bool) tree.getProperty ("guide"));
         }
 }
 
@@ -429,6 +511,117 @@ void VocalEraProcessor::applyKeyCandidate (int index)
     setTuneNoteMask (tuneScaleMask (c.key, c.scale));
     keyCandidateIndex = index;
     ++keyVersion;
+}
+
+//==============================================================================
+void VocalEraProcessor::startAnalyze()
+{
+    analyzer.start();
+}
+
+const cb::dsp::AnalyzeStats& VocalEraProcessor::finishAnalyze()
+{
+    analyzer.stop();
+    float pref = 0.0f;
+    const int refMode = juce::roundToInt (apvts.getRawParameterValue (pid::tuneRefMode)->load());
+    if (refMode == 1) pref = meters.tuneAutoRefCents.load();
+    else if (refMode == 2) pref = apvts.getRawParameterValue (pid::tuneRefCents)->load();
+    auto st = analyzer.analyseCollected (pref);
+    if (st.ok) applyAnalyze (st);
+    else lastAnalyze = st;
+    return lastAnalyze;
+}
+
+void VocalEraProcessor::applyAnalyze (const cb::dsp::AnalyzeStats& st)
+{
+    lastAnalyze = st;
+    if (! st.ok) return;
+    preAnalyzeState = apvts.copyState();
+    preAnalyzeMask = getTuneNoteMask();
+    auto set = [this] (const char* id, float value)
+    {
+        if (auto* prm = apvts.getParameter (id))
+        {
+            prm->beginChangeGesture();
+            prm->setValueNotifyingHost (prm->convertTo0to1 (value));
+            prm->endChangeGesture();
+        }
+    };
+    const float trimNow = apvts.getRawParameterValue (pid::inTrim)->load();
+    for (auto& s : cb::dsp::VocalAnalyzer::suggest (st, trimNow)) set (s.paramId, s.value);
+    if (st.key.ok && ! st.key.candidates.empty())
+    {
+        // tune to the detected key, on the singer's own reference if they are off A440
+        if (std::abs (st.key.tuningCents) > 10.0f) set (pid::tuneRefMode, 1.0f);
+        setKeyResult (st.key);
+        if (apvts.getRawParameterValue (pid::easyTune)->load() < 0.5f && apvts.getRawParameterValue (pid::tuneOn)->load() < 0.5f)
+            set (pid::easyTune, 30.0f); // natural correction
+    }
+}
+
+void VocalEraProcessor::undoAnalyze()
+{
+    if (! preAnalyzeState.isValid()) return;
+    // restore every parameter through the host-visible path
+    for (auto* p : getParameters())
+        if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
+        {
+            auto child = preAnalyzeState.getChildWithProperty ("id", rp->getParameterID());
+            if (child.isValid())
+            {
+                const float v = (float) child.getProperty ("value");
+                rp->beginChangeGesture();
+                rp->setValueNotifyingHost (rp->convertTo0to1 (v));
+                rp->endChangeGesture();
+            }
+        }
+    setTuneNoteMask (preAnalyzeMask);
+    preAnalyzeState = {};
+}
+
+juce::String VocalEraProcessor::analyzeSummary() const
+{
+    const auto& s = lastAnalyze;
+    if (! s.ok) return "NOT ENOUGH VOCAL - PLAY A SUNG SECTION AND TRY AGAIN";
+    juce::String t;
+    const float trim = apvts.getRawParameterValue (pid::inTrim)->load();
+    t << "LEVEL " << (trim >= 0 ? "+" : "") << juce::String (trim, 1) << " DB";
+    t << "   S: " << (s.sibPeakDb > -6.0f ? "HIGH" : s.sibPeakDb > -12.0f ? "MEDIUM" : "LOW");
+    if (s.key.ok && ! s.key.candidates.empty())
+    {
+        t << "   KEY " << cb::dsp::KeyDetector::name (s.key.candidates[0], true);
+        if (std::abs (s.key.tuningCents) > 10.0f) t << " (" << (s.key.tuningCents > 0 ? "+" : "") << juce::roundToInt (s.key.tuningCents) << "C REF)";
+    }
+    return t;
+}
+
+void VocalEraProcessor::loadStarterPreset (int index)
+{
+    index = juce::jlimit (0, cb::getNumStarterPresets() - 1, index);
+    const auto& p = cb::getStarterPreset (index);
+    currentEra.store (p.era);
+    cb::applyStarterPreset (apvts, index);
+    currentPreset.store (index);
+    apvts.state.setProperty ("era", p.era, nullptr);
+    apvts.state.setProperty ("preset", index, nullptr);
+}
+
+void VocalEraProcessor::setGuideOn (bool on)
+{
+    guideOn.store (on);
+    apvts.state.setProperty ("guide", on, nullptr);
+}
+
+bool VocalEraProcessor::isFirstRunDone() const
+{
+    return globalSettings != nullptr && globalSettings->getBoolValue ("firstRunDone", false);
+}
+
+void VocalEraProcessor::setFirstRunDone (bool done)
+{
+    if (globalSettings == nullptr) return;
+    globalSettings->setValue ("firstRunDone", done);
+    globalSettings->saveIfNeeded();
 }
 
 void VocalEraProcessor::cycleKeyCandidate()

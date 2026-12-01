@@ -14,21 +14,21 @@ high-impact first.
       RELEASE, VERB/ECHO GR meters on the SPACE screen
 - [x] Auto Key chips, Tune REF (A440/AUTO/MANUAL), reverb low cut (earlier)
 
-## Milestone 2: beginner-first (EASY mode default)
-- [ ] EASY view (default): era keys + big plain-language macros (CLEAN, WARM,
+## Milestone 2: beginner-first (EASY mode default) - shipped
+- [x] EASY view (default): era keys + big plain-language macros (CLEAN, WARM,
       BIG, SPACE, TUNE) + one ANALYZE / "Make my vocal sound good" button;
       ADVANCED opens the full controls
-- [ ] Analyze: listen to a section -> input gain staging to a target level,
+- [x] Analyze: listen to a section -> input gain staging to a target level,
       de-ess amount, tune key (Auto Key + REF), era/macro suggestions, space
       with auto-duck; applied as one undoable step
-- [ ] Automatic input gain staging (target level, slow, freezes in silence)
-- [ ] First-run guide (record, Analyze, pick an era, 3 macros, add space,
+- [x] Automatic input gain staging (target level, slow, freezes in silence)
+- [x] First-run guide (record, Analyze, pick an era, 3 macros, add space,
       export), off after first run, state-saved
-- [ ] GUIDE / tutorial toggle: plain-words info line in the VFD on hover,
+- [x] GUIDE / tutorial toggle: plain-words info line in the VFD on hover,
       live suggestions from a background analysis (peaking hot, sibilance
       high, Auto Key result, low-end reverb), messages via atomics
-- [ ] Hover tips + plain labels everywhere
-- [ ] Starter presets by style (Roots Dub, 80s Soul, 90s R&B, 2000s, Modern
+- [x] Hover tips + plain labels everywhere
+- [x] Starter presets by style (Roots Dub, 80s Soul, 90s R&B, 2000s, Modern
       Trap, "Ike sound"); artist names stay internal style references only
 
 ## Milestone 3: core sound upgrades

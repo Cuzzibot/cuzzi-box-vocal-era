@@ -5,6 +5,7 @@
 //               [--key 0..11] [--scale 0..7] [--start s] [--dur s] [--preroll s]
 //               [--nofx] [--set paramId=value ...] [--dry]
 //   e.g. --set trackMode=1 renders in the low-latency TRACK mode
+//   --analyze runs MAKE IT SOUND GOOD on the region first, prints the result
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 #include "Parameters.h"
@@ -31,7 +32,7 @@ int main (int argc, char** argv)
     bool nofx = false, dry = false;
     juce::StringArray sets;
     juce::String pitchLog;
-    bool autoKey = false;
+    bool autoKey = false, analyze = false;
     for (int i = 3; i < argc; ++i)
     {
         const juce::String a (argv[i]);
@@ -48,6 +49,7 @@ int main (int argc, char** argv)
         else if (a == "--set") sets.add (next());
         else if (a == "--pitchlog") pitchLog = next();
         else if (a == "--autokey") autoKey = true;
+        else if (a == "--analyze") analyze = true;
     }
 
     juce::AudioFormatManager fm;
@@ -102,6 +104,26 @@ int main (int argc, char** argv)
         std::cout << "AUTO KEY: tuning " << r.tuningCents << " ct;";
         for (auto& c : r.candidates) std::cout << "  " << cb::dsp::KeyDetector::name (c, false) << " " << juce::roundToInt (c.confidence * 100) << "%";
         std::cout << std::endl;
+    }
+
+    if (analyze && ! dry)
+    {
+        // MAKE IT SOUND GOOD on the render region, then render with the result
+        juce::AudioBuffer<float> copy (all);
+        juce::MidiBuffer midi;
+        proc.startAnalyze();
+        for (int pos = 0; pos < (int) total && proc.isAnalyzing(); pos += block)
+        {
+            juce::AudioBuffer<float> view (copy.getArrayOfWritePointers(), 2, pos, juce::jmin (block, (int) total - pos));
+            proc.processBlock (view, midi);
+        }
+        const auto& st = proc.finishAnalyze();
+        std::cout << "ANALYZE: " << proc.analyzeSummary() << "  (active rms " << st.activeRmsDb << " dBFS, peak " << st.peakDb
+                  << ", crest " << st.crestDb << ", sib " << st.sibilanceDb << "/" << st.sibPeakDb << " dB, rumble " << st.rumbleDb
+                  << ", bright " << st.brightnessDb << ")" << std::endl;
+        for (auto* id : { "inTrim", "ride", "smooth", "tame", "hpf", "air", "presence", "tuneKey", "tuneScale", "tuneRefMode", "easyTune" })
+            std::cout << "  " << id << " = " << proc.apvts.getRawParameterValue (id)->load() << std::endl;
+        proc.prepareToPlay (sr, block);
     }
 
     if (! dry)

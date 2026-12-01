@@ -58,11 +58,13 @@ set(CUZZI_SOURCES
     Source/PluginEditor.cpp
     Source/Parameters.cpp
     Source/Eras.cpp
+    Source/Presets.cpp
     Source/VocalChain.cpp
     Source/gui/CuzziLookAndFeel.cpp
     Source/gui/AdvancedPanel.cpp
     Source/gui/DialScreens.cpp
     Source/gui/Screens.cpp
+    Source/gui/EasyScreen.cpp
     Source/gui/Render.cpp
     Source/gui/RadioSkin.cpp)
 

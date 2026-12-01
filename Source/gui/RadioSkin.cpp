@@ -242,12 +242,12 @@ void drawGlassOverlay (juce::Graphics& g, juce::Rectangle<float> r)
     g.drawRoundedRectangle (r.reduced (0.5f), 4.0f, 1.0f);
 }
 
-void drawScreenTabs (juce::Graphics& g, juce::Rectangle<float> area, int active, std::array<juce::Rectangle<float>, 3>& hit)
+void drawScreenTabs (juce::Graphics& g, juce::Rectangle<float> area, int active, std::array<juce::Rectangle<float>, 4>& hit)
 {
-    static const char* names[3] = { "EQ", "METER", "ADV" };
+    static const char* names[4] = { "EASY", "EQ", "METER", "ADV" };
     g.setFont (ui (10.5f));
     float x = area.getX();
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         const float w = juce::GlyphArrangement::getStringWidth (g.getCurrentFont(), names[i]) + 12.0f;
         hit[(size_t) i] = { x, area.getY(), w, area.getHeight() };

@@ -10,6 +10,13 @@ namespace cb::pid
     inline constexpr const char* mic      = "mic";
     inline constexpr const char* bypass   = "bypass";
     inline constexpr const char* trackMode = "trackMode"; // low-latency TRACK mode
+
+    // EASY mode macros (offsets on top of the full chain; 50 = neutral)
+    inline constexpr const char* easyClean = "easyClean";
+    inline constexpr const char* easyWarm  = "easyWarm";
+    inline constexpr const char* easyBig   = "easyBig";
+    inline constexpr const char* easySpace = "easySpace";
+    inline constexpr const char* easyTune  = "easyTune";  // 0 = TUNE as set in Advanced
     inline constexpr const char* mix      = "mix";
     inline constexpr const char* output   = "output";
 

@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "gui/HelpText.h"
 #include "Parameters.h"
 #include "Eras.h"
 #include "gui/RadioSkin.h"
@@ -20,7 +21,7 @@ MacroKnob::MacroKnob (juce::AudioProcessorValueTreeState& apvts, const char* par
                                 juce::degreesToRadians (135.0f) + juce::MathConstants<float>::twoPi, true);
     slider.getProperties().set ("cbKnob", style == Style::Big ? "big" : "small");
     slider.setMouseDragSensitivity (style == Style::Big ? 260 : 200);
-    if (auto* p = apvts.getParameter (paramId)) slider.setTooltip (p->getName (64));
+    if (auto* p = apvts.getParameter (paramId)) slider.setTooltip (cb::ui::plainHelp (paramId, p->getName (64)));
     addAndMakeVisible (slider);
     attachment = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (apvts, paramId, slider);
 
@@ -120,7 +121,7 @@ void JewelButton::paintButton (juce::Graphics& g, bool, bool)
 
 //==============================================================================
 VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
-    : AudioProcessorEditor (p), proc (p), eqScreen (p), meterScreen (p), tuneScreen (p), advanced (p.apvts)
+    : AudioProcessorEditor (p), proc (p), eqScreen (p), easyScreen (p), guideStrip (p), meterScreen (p), tuneScreen (p), advanced (p.apvts)
 {
     setLookAndFeel (&lnf);
     setWantsKeyboardFocus (true);
@@ -130,14 +131,19 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
     auto tabs = [this] (int t)
     {
         proc.triggerUiSound (UiSound::Tick);
-        if (t == 0) { homeScreen = kEq; showDialScreen (kEq); }
-        else if (t == 1) { homeScreen = kMeter; showDialScreen (kMeter); }
+        if (t == 0) { homeScreen = kEasy; showDialScreen (kEasy); }
+        else if (t == 1) { homeScreen = kEq; showDialScreen (kEq); }
+        else if (t == 2) { homeScreen = kMeter; showDialScreen (kMeter); }
         else setAdvancedVisible (true);
     };
     eqScreen.onTab = tabs;
     meterScreen.onTab = tabs;
+    easyScreen.onTab = tabs;
+    easyScreen.onTick = [this] { proc.triggerUiSound (UiSound::Tick); };
+    easyScreen.onToast = [this] (const juce::String& t) { toast (t); };
+    addAndMakeVisible (easyScreen);
     eqScreen.onTick = [this] { proc.triggerUiSound (UiSound::Tick); };
-    addAndMakeVisible (eqScreen);
+    addChildComponent (eqScreen);
     addChildComponent (meterScreen);
     addChildComponent (tuneScreen);
     tuneScreen.onTick = [this] { proc.triggerUiSound (UiSound::Tick); };
@@ -271,10 +277,38 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
     soundButton.onClick = [this] { proc.setUiSoundsEnabled (soundButton.getToggleState()); };
     addAndMakeVisible (soundButton);
 
+    // GUIDE key + strip, first-run walkthrough
+    guideKey.getProperties().set ("cbKey", true);
+    guideKey.setClickingTogglesState (true);
+    guideKey.setTooltip ("GUIDE: explains every control in plain words when you hover it, and gives live tips about your vocal.");
+    guideKey.setToggleState (proc.isGuideOn(), juce::dontSendNotification);
+    guideKey.onClick = [this]
+    {
+        proc.triggerUiSound (UiSound::Clunk);
+        setGuideVisible (guideKey.getToggleState());
+    };
+    addAndMakeVisible (guideKey);
+    addChildComponent (guideStrip);
+    guideStrip.setVisible (proc.isGuideOn());
+    addChildComponent (firstRun);
+    firstRun.onStep = [this] (int s) { if (s == 1 || s == 3 || s == 4) showDialScreen (kEasy, false); };
+    firstRun.onFinished = [this]
+    {
+        proc.setFirstRunDone (true);
+        showFirstRunGuide (false);
+        setGuideVisible (false); // off by default after the first run
+        toast ("GUIDE OFF - PRESS GUIDE ANY TIME FOR HELP");
+    };
+    addMouseListener (this, true); // hover help for GUIDE
+
     addChildComponent (advanced);
     addChildComponent (toastView);
     addChildComponent (boot);
-    boot.onFinished = [this] { showDialScreen (homeScreen, true); };
+    boot.onFinished = [this]
+    {
+        showDialScreen (homeScreen, true);
+        if (! proc.isFirstRunDone()) showFirstRunGuide (true);
+    };
 
     lastMic = juce::roundToInt (proc.apvts.getRawParameterValue (pid::mic)->load());
     lastEra = proc.getCurrentEra();
@@ -302,6 +336,7 @@ void VocalEraEditor::skipBoot()
 juce::Component* VocalEraEditor::screenComponent (int screen)
 {
     if (screen == kEq) return &eqScreen;
+    if (screen == kEasy) return &easyScreen;
     if (screen == kMeter) return &meterScreen;
     if (screen == kTuneScreen) return &tuneScreen;
     if (screen >= 0 && screen < (int) details.size()) return details[(size_t) screen].get();
@@ -329,6 +364,8 @@ void VocalEraEditor::showDialScreen (int screen, bool animate)
         if (animate) { now->setAlpha (0.0f); now->setVisible (true); anim.animateComponent (now, now->getBounds(), 1.0f, 240, false, 1.0, 0.0); }
         else { now->setAlpha (1.0f); now->setVisible (true); }
     }
+    if (guideStrip.isVisible()) guideStrip.toFront (false);
+    if (firstRun.isVisible()) firstRun.toFront (false);
     if (boot.isVisible()) boot.toFront (false);
     if (toastView.isVisible()) toastView.toFront (false);
 
@@ -361,6 +398,35 @@ void VocalEraEditor::setAdvancedVisible (bool show)
     if (show) { advanced.toFront (false); grabKeyboardFocus(); }
 }
 
+void VocalEraEditor::showFirstRunGuide (bool show)
+{
+    if (show) { firstRun.setStep (0); firstRun.setVisible (true); firstRun.toFront (false); }
+    else firstRun.setVisible (false);
+}
+
+void VocalEraEditor::setGuideVisible (bool on)
+{
+    proc.setGuideOn (on);
+    guideKey.setToggleState (on, juce::dontSendNotification);
+    guideStrip.setVisible (on);
+    if (on) guideStrip.toFront (false);
+}
+
+void VocalEraEditor::mouseMove (const juce::MouseEvent& e) { hoverHelp (e); }
+void VocalEraEditor::mouseEnter (const juce::MouseEvent& e) { hoverHelp (e); }
+
+// GUIDE: the hovered control's tooltip becomes the plain-words info line
+void VocalEraEditor::hoverHelp (const juce::MouseEvent& e)
+{
+    if (! guideStrip.isVisible()) return;
+    for (auto* c = e.eventComponent; c != nullptr && c != this; c = c->getParentComponent())
+        if (auto* tc = dynamic_cast<juce::TooltipClient*> (c))
+        {
+            const auto t = tc->getTooltip();
+            if (t.isNotEmpty()) { guideStrip.setHoverText (t); return; }
+        }
+}
+
 void VocalEraEditor::toast (const juce::String& text)
 {
     if (boot.isVisible()) return;
@@ -388,6 +454,10 @@ void VocalEraEditor::resized()
     tuneScreen.setBounds (gl);
     boot.setBounds (gl);
     toastView.setBounds (gl);
+    easyScreen.setBounds (gl);
+    firstRun.setBounds (gl.reduced (6, 6));
+    guideStrip.setBounds (gl.getX() + 10, gl.getBottom() - 21, gl.getWidth() - 20, 15);
+    guideKey.setBounds (L::guideKey().toNearestInt());
     for (auto& d : details) d->setBounds (gl);
 
     for (size_t i = 0; i < bigKnobs.size(); ++i)

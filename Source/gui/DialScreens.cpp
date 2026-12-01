@@ -1,4 +1,5 @@
 #include "DialScreens.h"
+#include "HelpText.h"
 #include <map>
 #include "CuzziLookAndFeel.h"
 #include "../PluginProcessor.h"
@@ -18,7 +19,7 @@ namespace
         s.setColour (juce::Slider::textBoxOutlineColourId, juce::Colours::transparentBlack);
         s.setRotaryParameters (juce::degreesToRadians (-135.0f) + juce::MathConstants<float>::twoPi,
                                juce::degreesToRadians (135.0f) + juce::MathConstants<float>::twoPi, true);
-        if (p != nullptr) s.setTooltip (p->getName (64));
+        if (p != nullptr) s.setTooltip (plainHelp (p->getParameterID(), p->getName (64)));
     }
 }
 

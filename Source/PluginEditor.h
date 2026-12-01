@@ -6,6 +6,7 @@
 #include "gui/AdvancedPanel.h"
 #include "gui/DialScreens.h"
 #include "gui/Screens.h"
+#include "gui/EasyScreen.h"
 #include "gui/Layout.h"
 
 namespace cb::ui
@@ -64,7 +65,7 @@ public:
     bool keyPressed (const juce::KeyPress&) override;
 
     // screens in the glass: kEq (home), kMeter, kTune, or a section detail 0..N-1
-    static constexpr int kEq = -1, kMeter = 200, kTuneScreen = 100;
+    static constexpr int kEq = -1, kEasy = -2, kMeter = 200, kTuneScreen = 100;
     enum Section { secMic = 0, secDrive, secSmooth, secTone, secEcho, secSpace, secWidth, secRide, numSections };
     void showDialScreen (int screen, bool animate = true);
     void setAdvancedVisible (bool shouldShow);
@@ -72,12 +73,20 @@ public:
     void skipBoot();
     cb::ui::BootScreen& getBootScreen() { return boot; }
     cb::ui::EqScreen& getEqScreen() { return eqScreen; }
+    cb::ui::EasyScreen& getEasyScreen() { return easyScreen; }
+    cb::ui::FirstRunGuide& getFirstRunGuide() { return firstRun; }
+    cb::ui::GuideStrip& getGuideStrip() { return guideStrip; }
+    void showFirstRunGuide (bool show);
+    void setGuideVisible (bool on);
     cb::ui::TuneScreen& getTuneScreen() { return tuneScreen; }
 
     static constexpr int kWidth = cb::ui::layout::width, kHeight = cb::ui::layout::height;
 
 private:
     void timerCallback() override;
+    void mouseMove (const juce::MouseEvent&) override;
+    void mouseEnter (const juce::MouseEvent&) override;
+    void hoverHelp (const juce::MouseEvent&);
     void renderBackground();
     juce::Component* screenComponent (int screen);
     void toast (const juce::String&);
@@ -88,12 +97,15 @@ private:
     float backgroundScale = 0.0f;
 
     cb::ui::EqScreen eqScreen;
+    cb::ui::EasyScreen easyScreen;
+    cb::ui::GuideStrip guideStrip;
+    cb::ui::FirstRunGuide firstRun;
     cb::ui::MeterScreen meterScreen;
     cb::ui::TuneScreen tuneScreen;
     cb::ui::BootScreen boot;
     cb::ui::ScreenToast toastView;
     std::vector<std::unique_ptr<cb::ui::SectionDetail>> details;
-    int currentScreen = kEq, homeScreen = kEq;
+    int currentScreen = kEasy, homeScreen = kEasy;
 
     std::vector<std::unique_ptr<cb::ui::MacroKnob>> bigKnobs;   // MIC DRIVE SMOOTH | TONE ECHO SPACE
     std::vector<std::unique_ptr<cb::ui::MacroKnob>> deckKnobs;  // INPUT RIDE WIDTH MIX OUTPUT
@@ -101,6 +113,7 @@ private:
     juce::OwnedArray<juce::TextButton> eraKeys;
     juce::TextButton tuneKey { "TUNE" }, autoKey { "AUTO KEY" };
     juce::TextButton trackKey { "TRACK" };   // latching: low-latency TRACK mode
+    juce::TextButton guideKey { "GUIDE" };   // latching: GUIDE mode (plain-words help + live tips)
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> trackAttachment;
     cb::ui::JewelButton powerLamp;
     cb::ui::SpeakerButton soundButton;

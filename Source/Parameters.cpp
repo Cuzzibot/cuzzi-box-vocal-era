@@ -119,6 +119,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         std::make_unique<APB> (id (pid::bypass), "Bypass", false),
         std::make_unique<APB> (id (pid::trackMode), "Track Mode (low latency)", false));
 
+    addGroup ("easy", "Easy",
+        std::make_unique<APF> (id (pid::easyClean), "Easy Clean", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pctAttr()),
+        std::make_unique<APF> (id (pid::easyWarm),  "Easy Warm",  juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pctAttr()),
+        std::make_unique<APF> (id (pid::easyBig),   "Easy Big",   juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pctAttr()),
+        std::make_unique<APF> (id (pid::easySpace), "Easy Space", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f, pctAttr()),
+        std::make_unique<APF> (id (pid::easyTune),  "Easy Tune",  juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f, pctAttr()));
+
     // ---- Advanced: per-stage controls ----------------------------------------
     addGroup ("ride", "Ride",
         std::make_unique<APF> (id (pid::rideTarget), "Ride Target", juce::NormalisableRange<float> (-30.0f, -6.0f, 0.1f), -18.0f, withUnit ("dB")),

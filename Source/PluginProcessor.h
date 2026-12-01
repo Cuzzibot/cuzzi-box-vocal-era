@@ -4,6 +4,7 @@
 #include "VocalChain.h"
 #include "dsp/UiSounds.h"
 #include "dsp/KeyDetector.h"
+#include "dsp/VocalAnalyzer.h"
 
 class VocalEraProcessor : public juce::AudioProcessor
 {
@@ -71,6 +72,34 @@ public:
     const cb::dsp::KeyResult& getKeyResult() const noexcept { return keyResult; }
     void setKeyResult (const cb::dsp::KeyResult& r);    // tests / previews
     int getKeyCandidateIndex() const noexcept { return keyCandidateIndex; }
+    // ANALYZE / "Make my vocal sound good" (message thread). Listens to the raw
+    // vocal input, then sets gain staging, de-ess, low cut, tone, dynamics,
+    // tune key and ducked space in one step that can be undone.
+    void startAnalyze();
+    bool isAnalyzing() const noexcept { return analyzer.isListening(); }
+    float analyzeSecondsCollected() const noexcept { return analyzer.secondsCollected(); }
+    float analyzeSecondsWithSignal() const noexcept { return analyzer.secondsWithSignal(); }
+    const cb::dsp::AnalyzeStats& finishAnalyze();       // analyses + applies (if ok)
+    void applyAnalyze (const cb::dsp::AnalyzeStats&);   // tests / previews
+    bool canUndoAnalyze() const noexcept { return preAnalyzeState.isValid(); }
+    void undoAnalyze();
+    const cb::dsp::AnalyzeStats& getLastAnalyze() const noexcept { return lastAnalyze; }
+    juce::String analyzeSummary() const;
+
+    // Starter presets (message thread)
+    void loadStarterPreset (int index);
+    int getCurrentPreset() const noexcept { return currentPreset.load(); }
+
+    // GUIDE mode + first-run walkthrough. Guide state is saved with the
+    // session; "first run done" is a global user setting.
+    bool isGuideOn() const noexcept { return guideOn.load(); }
+    void setGuideOn (bool on);
+    bool isFirstRunDone() const;
+    void setFirstRunDone (bool done);
+
+    // live input stats for GUIDE suggestions (written by the audio thread)
+    struct InputStats { std::atomic<float> peakDb { -100.0f }, rmsDb { -100.0f }, sibDb { -40.0f }; } inputStats;
+
     // latency the chain reports in MIX (false) or TRACK (true) mode at the current rate
     int getLatencyForMode (bool track) const noexcept { return chain.getLatencySamples (track); }
     void applyKeyCandidate (int index);                 // sets tuner key + scale (+ note mask)
@@ -89,6 +118,7 @@ public:
 
 private:
     void updateParams() noexcept;
+    void applyEasyMacros (cb::ChainParams&) const noexcept;
     float getP (std::atomic<float>* p) const noexcept { return p->load (std::memory_order_relaxed); }
 
     cb::VocalChain chain;
@@ -104,6 +134,15 @@ private:
     juce::AudioProcessorParameter* bypassParam = nullptr;
     juce::AudioBuffer<float> bypassDelay; // latency-matched bypass
     int bypassWritePos = 0;
+    cb::dsp::VocalAnalyzer analyzer;
+    cb::dsp::AnalyzeStats lastAnalyze;
+    juce::ValueTree preAnalyzeState;
+    int preAnalyzeMask = 0xFFF;
+    std::atomic<int> currentPreset { -1 };
+    std::atomic<bool> guideOn { false };
+    cb::dsp::Biquad sibHp;
+    float sibE = 0.0f, allE = 0.0f, rmsE = 0.0f, peakHold = 0.0f;
+    void updateInputStats (const float* x, int n) noexcept;
     // TRACK/MIX switch: fade out (old mode), switch + report latency, fade in
     int modeFade = 0;            // 0 idle, 1 = fading in after a switch
     static constexpr int kModeFadeLen = 256;
@@ -124,7 +163,7 @@ private:
             *dblDelay, *dblDetune, *widthMode, *widthLowCut,
             *ride, *rideTarget, *rideSpeed, *toneTilt,
             *tuneOn, *tuneSpeed, *tuneHumanize, *tuneRefMode, *tuneRefCents,
-            *trackMode, *duckRelease;
+            *trackMode, *duckRelease, *easyClean, *easyWarm, *easyBig, *easySpace, *easyTune;
     } raw {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalEraProcessor)
