@@ -1560,6 +1560,137 @@ int main()
         cb::PresetManager::userFolder().getChildFile ("zz-dsp-check").deleteRecursively();
     }
 
+    // 7) STABILITY MATRIX: 44.1 / 48 / 96 kHz x block sizes 32..2048 (+ random sizes up to the
+    //    prepared one): reported latency + dry alignment, automation fuzz while running, finite and
+    //    bounded output; then silence (tails die, no denormal slow-down), host bypass alignment,
+    //    state save -> restore, CPU at each rate.
+    {
+        int configs = 0;
+        for (double fs : { 44100.0, 48000.0, 96000.0 })
+        {
+            double cpuPct = 0.0;
+            for (int block : { 32, 64, 128, 256, 441, 512, 1024, 2048 })
+            {
+                VocalEraProcessor p;
+                p.prepareToPlay (fs, block);
+                const int lat = p.getLatencySamples();
+                // dry alignment (MIX 0)
+                setParam (p, cb::pid::mix, 0.0f);
+                int where = -1;
+                {
+                    std::vector<float> x ((size_t) (lat + 4 * block + 64), 0.0f);
+                    x[5] = 1.0f;
+                    for (size_t pos = 0; pos < x.size() && where < 0; pos += (size_t) block)
+                    {
+                        juce::AudioBuffer<float> buf (2, block); buf.clear();
+                        for (int i = 0; i < block && pos + (size_t) i < x.size(); ++i) { buf.setSample (0, i, x[pos + (size_t) i]); buf.setSample (1, i, x[pos + (size_t) i]); }
+                        juce::MidiBuffer m; p.processBlock (buf, m);
+                        for (int i = 0; i < block; ++i) if (std::abs (buf.getSample (0, i)) > 0.5f) { where = (int) pos + i; break; }
+                    }
+                }
+                CHECK (where == 5 + lat, "dry misaligned at " << fs << " Hz / " << block << " (" << where << " vs " << 5 + lat << ")");
+                setParam (p, cb::pid::mix, 100.0f);
+                p.loadStarterPreset (cb::getNumStarterPresets() - 1);
+                setParam (p, cb::pid::harmony, 40.0f);
+                // run 2 s with random block sizes and parameter automation
+                juce::Random r ((juce::int64) (fs + block));
+                juce::AudioBuffer<float> buf (2, block);
+                const int total = (int) (2.0 * fs);
+                float pk = 0.0f; bool finite = true;
+                auto params = p.getParameters();
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                for (int done = 0; done < total;)
+                {
+                    const int len = (r.nextInt (4) == 0) ? 1 + r.nextInt (block) : block;
+                    for (int i = 0; i < len; ++i)
+                    {
+                        const float t = (float) (done + i) / (float) fs;
+                        const float v = 0.3f * std::sin (2.0f * juce::MathConstants<float>::pi * 196.0f * t) * (0.6f + 0.4f * std::sin (6.0f * t))
+                                      + 0.05f * (r.nextFloat() - 0.5f);
+                        buf.setSample (0, i, v); buf.setSample (1, i, v);
+                    }
+                    if (r.nextInt (8) == 0) // automation: a few random params move
+                        for (int k = 0; k < 3; ++k)
+                        {
+                            auto* prm = params[r.nextInt (params.size())];
+                            if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm); rp != nullptr
+                                && rp->getParameterID() != cb::pid::bypass && rp->getParameterID() != cb::pid::trackMode)
+                                prm->setValueNotifyingHost (r.nextFloat());
+                        }
+                    juce::AudioBuffer<float> view (buf.getArrayOfWritePointers(), 2, 0, len);
+                    juce::MidiBuffer m; p.processBlock (view, m);
+                    for (int c = 0; c < 2; ++c) for (int i = 0; i < len; ++i) { const float y = view.getSample (c, i); finite &= std::isfinite (y); pk = std::max (pk, std::abs (y)); }
+                    done += len;
+                }
+                const double ms = juce::Time::getMillisecondCounterHiRes() - t0;
+                cpuPct = std::max (cpuPct, ms / 20.0);
+                CHECK (finite && pk < 8.0f, "unstable at " << fs << " Hz / block " << block << " (peak " << pk << ")");
+                ++configs;
+            }
+            std::cout << "STABILITY " << fs / 1000.0 << " kHz: 8 block sizes (32..2048, plus random sizes) with automation fuzz OK; worst CPU "
+                      << juce::String (cpuPct, 1) << " % of one core (with harmony, incl. signal generation)" << std::endl;
+
+            // silence after signal: tails die out, no denormal slow-down
+            {
+                VocalEraProcessor p; p.prepareToPlay (fs, 512); p.loadStarterPreset (cb::getNumStarterPresets() - 1);
+                bool finite;
+                runNoise (p, 2, 512, (int) (fs / 512), rng, finite);
+                juce::AudioBuffer<float> z (2, 512);
+                const auto t0 = juce::Time::getMillisecondCounterHiRes();
+                float tail = 0.0f;
+                const int blocks = (int) (20.0 * fs / 512);
+                for (int b = 0; b < blocks; ++b)
+                {
+                    z.clear(); juce::MidiBuffer m; p.processBlock (z, m);
+                    if (b >= blocks - 4) tail = std::max (tail, z.getMagnitude (0, 512));
+                }
+                const double msSilent = juce::Time::getMillisecondCounterHiRes() - t0;
+                const double pctSilent = msSilent / 200.0;
+                std::cout << "  silence: tail after 20 s " << juce::Decibels::gainToDecibels (tail, -200.0f) << " dBFS, CPU on silence "
+                          << juce::String (pctSilent, 1) << " %" << std::endl;
+                CHECK (tail < 1.0e-4f, "tail does not die out at " << fs);
+                CHECK (pctSilent < 3.0 * cpuPct + 2.0, "silence costs more CPU than signal (denormals?) at " << fs);
+            }
+            // host bypass keeps timing
+            {
+                VocalEraProcessor p; p.prepareToPlay (fs, 256);
+                const int lat = p.getLatencySamples();
+                int where = -1;
+                for (int b = 0; b * 256 < lat + 600 && where < 0; ++b)
+                {
+                    juce::AudioBuffer<float> buf (2, 256); buf.clear();
+                    if (b == 0) { buf.setSample (0, 3, 1.0f); buf.setSample (1, 3, 1.0f); }
+                    juce::MidiBuffer m; p.processBlockBypassed (buf, m);
+                    for (int i = 0; i < 256; ++i) if (std::abs (buf.getSample (0, i)) > 0.5f) { where = b * 256 + i; break; }
+                }
+                CHECK (where == 3 + lat, "host bypass misaligned at " << fs);
+                std::cout << "  host bypass: impulse at " << where << " = 3 + latency " << lat << " (" << juce::String (1000.0 * lat / fs, 2) << " ms)"
+                          << ", TRACK " << p.getLatencyForMode (true) << " samples (" << juce::String (1000.0 * p.getLatencyForMode (true) / fs, 2) << " ms)" << std::endl;
+            }
+        }
+        // state round trip
+        {
+            VocalEraProcessor a; a.prepareToPlay (48000.0, 256);
+            juce::Random r (99);
+            for (auto* prm : a.getParameters()) prm->setValueNotifyingHost (r.nextFloat());
+            a.setCustomNotes (0x0A5); a.setTuneNoteMask (0x0A5);
+            juce::MemoryBlock mb; a.getStateInformation (mb);
+            VocalEraProcessor b; b.prepareToPlay (48000.0, 256);
+            b.setStateInformation (mb.getData(), (int) mb.getSize());
+            int diff = 0;
+            for (int i = 0; i < a.getParameters().size(); ++i)
+                if (a.getParameters()[i]->getCurrentValueAsText() != b.getParameters()[i]->getCurrentValueAsText())
+                {
+                    if (++diff < 30) std::cout << "  differs: " << dynamic_cast<juce::RangedAudioParameter*> (a.getParameters()[i])->getParameterID()
+                                               << " " << a.getParameters()[i]->getValue() << " vs " << b.getParameters()[i]->getValue() << std::endl;
+                }
+            std::cout << "STATE: " << a.getParameters().size() << " parameters + tune notes saved and restored, " << diff << " differ (compared as displayed values; "
+                      << mb.getSize() << " bytes)" << std::endl;
+            CHECK (diff == 0 && b.getTuneNoteMask() == 0x0A5 && b.getCustomNotes() == 0x0A5, "state round trip lost something");
+        }
+        std::cout << "STABILITY: " << configs << " rate x block configs" << std::endl;
+    }
+
     // 6) CPU
     {
         VocalEraProcessor p;
