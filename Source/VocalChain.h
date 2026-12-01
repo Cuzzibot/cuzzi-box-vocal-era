@@ -26,7 +26,7 @@ struct ChainParams
 {
     float inTrimDb = 0.0f;
     float ride = 0.35f, rideTarget = -18.0f, rideSpeed = 0.5f;
-    bool tuneOn = false; int tuneMask = 0xFFF; float tuneSpeed = 0.5f, tuneHumanize = 0.2f;
+    bool tuneOn = false; int tuneMask = 0xFFF; float tuneSpeed = 20.0f, tuneHumanize = 0.2f; // retune ms, humanize 0-1
     int tuneRefMode = 0; float tuneRefCents = 0.0f; // 0 A440, 1 auto (from the singer), 2 manual
     int   mic = 0;      float micProx = 0.5f, micColor = 0.5f;
     bool limitOn = true, echoThrow = false; float limitCeilingDb = -1.0f;

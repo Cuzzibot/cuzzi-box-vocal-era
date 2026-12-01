@@ -17,13 +17,16 @@ namespace cb::dsp
 //    longer window / shorter delay the shift lags vibrato and barely helps).
 //  * Target: nearest enabled note of the key/scale mask (12-bit), with
 //    hysteresis so notes don't flip between neighbours.
-//  * Speed: time constant of the correction (0 = slow/natural, 100 = hard snap).
-//    It smooths the sung note *centre*; shift = target - centre, so slow speeds
-//    keep vibrato and slides on top of a corrected centre, hard snap flattens them.
+//  * Retune speed (ms): time constant of the correction, standard convention.
+//    0 = hard snap (robotic, vibrato flattened). ~16 ms = tight pop. 80-200 ms
+//    = natural (vibrato and slides ride on a slowly-corrected centre).
+//    shift = target - smoothed(detected pitch).
 //  * Humanize: softens correction of small deviations (keeps natural drift).
-//  * Reference: A440, manual offset, or AUTO - the singer's own reference is
-//    estimated from held notes (circular mean of the cents offset) and the scale
-//    grid is shifted to it, so a consistent singer is not dragged to A440.
+//  * Reference: A440 (default), manual offset, or AUTO. AUTO only shifts the
+//    grid when the recording is clearly off concert pitch (~25 ct+ and tight);
+//    a singer who is simply ~10-20 ct sharp is corrected to A440, not used as
+//    a new reference. Chromatic fallback holds out-of-scale passing tones
+//    instead of yanking them to the nearest scale degree.
 //  * Shifter: dual-tap crossfaded delay line whose grain length tracks a
 //    multiple of the detected period (pitch-synchronous -> no comb phasing on
 //    sustained notes). Falls back to a clean pure delay when no shift is needed.
@@ -90,7 +93,8 @@ public:
         phase = 0.0f; W = wMax; wTarget = wMax; tapD = oldD = (float) L; xfade = 0.0f;
         shift = 0.0f; shiftTarget = 0.0f; mix = 0.0f; shiftSm = 0.0f; lastDip = 1.0f;
         tapAcc = TapFrame {}; tapN = 0;
-        curTarget = -1; unvoicedHops = 0; autoRef = 0.0f; autoConf = 0.0f; refC = refS = refW = 0.0f; lastMidi = 0.0f; centre = 0.0f; detectedMidi = -1.0f; outMidi = -1.0f; voiced = false; periodic = false;
+        curTarget = -1; unvoicedHops = 0; autoRef = 0.0f; autoConf = 0.0f; autoEngaged = false; refC = refS = refW = 0.0f; lastMidi = 0.0f; centre = 0.0f; prevTau = -1.0f; detectedMidi = -1.0f; outMidi = -1.0f; voiced = false; periodic = false; formDbUsed = 0.0f;
+        for (auto& f : formant) f.reset();
     }
 
     int getLatencySamples() const noexcept { return L; }
@@ -131,20 +135,34 @@ public:
 
     // refMode: 0 = A440 grid, 1 = auto (the singer's own reference, estimated
     // from their held notes), 2 = manual offset refCents
-    void process (float* const* ch, int numCh, int n, bool on, int noteMask, float speed01, float human01,
+    void process (float* const* ch, int numCh, int n, bool on, int noteMask, float retuneMs, float human01,
                   int refMode = 0, float refCentsManual = 0.0f) noexcept
     {
-        refSemis = refMode == 1 ? autoRef : refMode == 2 ? std::clamp (refCentsManual, -50.0f, 50.0f) * 0.01f : 0.0f;
+        // AUTO: only adopt a shifted grid for a clearly off-concert recording.
+        if (std::abs (autoRef) > 0.25f && autoConf > 0.30f) autoEngaged = true;
+        if (std::abs (autoRef) < 0.18f || autoConf < 0.18f) autoEngaged = false;
+        const float autoGrid = autoEngaged ? autoRef : 0.0f;
+        refSemis = refMode == 1 ? autoGrid : refMode == 2 ? std::clamp (refCentsManual, -50.0f, 50.0f) * 0.01f : 0.0f;
         noteMask &= 0xFFF;
         if (noteMask == 0) noteMask = 0xFFF;
-        // Speed sets how fast the *note centre* is pulled to the target. The shift
-        // is target - smoothed(detected pitch), so faster wiggles (vibrato, slides)
-        // ride on top at slow speeds and are flattened at hard snap.
-        const float tauCentre = 0.004f + 0.40f * (1.0f - speed01) * (1.0f - speed01);
+        // Retune (ms) is the time constant of the *note centre*. 0 ms still has a
+        // 1.5 ms floor so the shifter never zipper-clicks; vibrato is already gone.
+        const float tauCentre = std::max (0.0015f, std::clamp (retuneMs, 0.0f, 250.0f) * 0.001f);
         const float kCentre = std::exp (-((float) hop / fsd) / tauCentre);
         const float kShift = onePoleCoeff (0.004f, fs); // de-zipper only
         const float kMix = onePoleCoeff (0.008f, fs);
         const float kW = onePoleCoeff (0.03f, fs);
+        // Built-in note-change glide (not just AUTO-FIX): none on hard snap.
+        if (transSec <= 0.0f && retuneMs >= 4.0f)
+            transSec = std::min (0.025f, retuneMs * 0.00035f);
+        // Formant shelf: upward shifts brighten, so tilt the wet the other way.
+        const float formDb = std::clamp (-1.15f * shift, -6.0f, 6.0f);
+        if (std::abs (formDb - formDbUsed) > 0.15f)
+        {
+            formDbUsed = formDb;
+            const auto fc = makeBiquad (FType::HighShelf, (double) fs, 2800.0, 0.7, (double) formDb);
+            for (auto& f : formant) f.c = fc;
+        }
 
         for (int i = 0; i < n; ++i)
         {
@@ -193,9 +211,12 @@ public:
                 float y = dry;
                 if (mix > 1.0e-4f)
                 {
-                    const float sh = g1 * read (b, d1) + g2 * read (b, d2);
+                    float sh = g1 * read (b, d1) + g2 * read (b, d2);
+                    sh = formant[(size_t) c].process (sh, 0);
                     y = dry + mix * (sh - dry);
                 }
+                else
+                    formant[(size_t) c].process (dry, 0); // keep filter state continuous
                 ch[c][i] = y;
             }
             pushTap (buf[0][(size_t) ((wp - L) & mask)], ch[0][i]);
@@ -249,8 +270,11 @@ private:
             {
                 float sh = read (b, tapD);
                 if (xg > 0.0f) sh = xg * read (b, oldD) + (1.0f - xg) * sh;
+                sh = formant[(size_t) c].process (sh, 0);
                 y = dry + mix * (sh - dry);
             }
+            else
+                formant[(size_t) c].process (dry, 0);
             ch[c][i] = y;
         }
         if (xfade > 0.0f) xfade = std::max (0.0f, xfade - 1.0f / xfLen);
@@ -288,8 +312,19 @@ private:
         for (int k = 0; k < N; ++k) energy += x (k) * x (k);
         const float rms = std::sqrt (energy / (float) N);
 
+        // sibilant / breath: high zero-crossing rate and lots of HF — pass through
+        int zc = 0; float hf = 0.0f, px = x (0);
+        for (int k = 1; k < N; ++k)
+        {
+            const float xk = x (k);
+            hf += (xk - px) * (xk - px);
+            if (xk * px < 0.0f) ++zc;
+            px = xk;
+        }
+        const bool sibilant = rms > 0.003f && (float) zc > 0.18f * (float) N && hf > 0.45f * energy;
+
         float tauEst = -1.0f;
-        if (rms > 0.003f)
+        if (rms > 0.003f && ! sibilant)
         {
             float running = 0.0f;
             diff[0] = 1.0f;
@@ -315,7 +350,26 @@ private:
                 int best = tauMin;
                 for (int tau = tauMin; tau < tauMax; ++tau)
                     if (diff[(size_t) tau] < diff[(size_t) best]) best = tau;
-                if (diff[(size_t) best] < 0.3f && best + 1 < tauMax) pick = best;
+                if (diff[(size_t) best] < 0.28f && best + 1 < tauMax) pick = best;
+            }
+            // prefer the shorter period if a half-tau dip is almost as deep (octave-down error)
+            if (pick >= 2 * tauMin)
+            {
+                int half = pick / 2;
+                while (half - 1 >= tauMin && diff[(size_t) half - 1] < diff[(size_t) half]) --half;
+                while (half + 1 < tauMax && diff[(size_t) half + 1] < diff[(size_t) half]) ++half;
+                if (half >= tauMin && diff[(size_t) half] < 0.22f
+                    && diff[(size_t) half] <= diff[(size_t) pick] * 1.8f)
+                    pick = half;
+            }
+            // stick to the previous period across an octave jump unless the new dip is clearly better
+            if (pick > 0 && prevTau > 0.0f)
+            {
+                const int prev = std::clamp ((int) std::lround (prevTau), tauMin, tauMax - 1);
+                const float ratio = (float) pick / prevTau;
+                const bool octJump = (ratio > 1.7f && ratio < 2.35f) || (ratio > 0.42f && ratio < 0.59f);
+                if (octJump && diff[(size_t) prev] < 0.25f && diff[(size_t) prev] <= diff[(size_t) pick] * 1.4f)
+                    pick = prev;
             }
             if (pick > 0)
             {
@@ -348,19 +402,26 @@ private:
         unvoicedHops = 0;
         voiced = true;
         detectedMidi = midi;
+        prevTau = tauEst;
 
-        // nearest enabled note on the (reference-shifted) grid, with hysteresis
+        // nearest enabled note on the (reference-shifted) grid, with hysteresis.
+        // Chromatic fallback: a clearly intended passing tone (close to a black-key
+        // / out-of-scale semitone, far from the scale) is held, not yanked.
         const int fullMask = noteMask | assistMask;
         auto allowed = [&] (int m) { return ((fullMask >> (((m % 12) + 12) % 12)) & 1) != 0; };
         const float rel = centre - refSemis; // pitch on the singer's grid
-        if (curTarget < 0 || ! allowed (curTarget) || std::abs (rel - (float) curTarget) > hyst)
-        {
-            int best = (int) std::lround (rel);
-            float bestD = 99.0f;
-            for (int m = (int) std::lround (rel) - 6; m <= (int) std::lround (rel) + 6; ++m)
-                if (allowed (m) && std::abs ((float) m - rel) < bestD) { bestD = std::abs ((float) m - rel); best = m; }
-            curTarget = best;
-        }
+        int nAllow = 0; for (int b = 0; b < 12; ++b) nAllow += (fullMask >> b) & 1;
+        const bool scaleOpen = nAllow >= 5 && nAllow < 12; // diatonic (not chromatic, not a 1-note MIDI lock)
+
+        int chrom = (int) std::lround (rel);
+        float scaleD = 99.0f; int scaleBest = chrom;
+        for (int m = (int) std::lround (rel) - 6; m <= (int) std::lround (rel) + 6; ++m)
+            if (allowed (m) && std::abs ((float) m - rel) < scaleD) { scaleD = std::abs ((float) m - rel); scaleBest = m; }
+        const bool passing = scaleOpen && ! allowed (chrom)
+                             && std::abs (rel - (float) chrom) < 0.22f && scaleD > 0.40f;
+        auto targetOk = [&] (int m) { return allowed (m) || (passing && m == chrom); };
+        if (curTarget < 0 || ! targetOk (curTarget) || std::abs (rel - (float) curTarget) > hyst)
+            curTarget = passing ? chrom : scaleBest;
         float dev = (float) curTarget - rel;
         dev *= 1.0f - human01 * 0.85f * std::exp (-(dev * dev) / (0.15f * 0.15f)); // spare drift within ~15 ct
         dev = std::clamp (dev, -6.0f, 6.0f);
@@ -428,7 +489,9 @@ private:
     Lp lp1, lp2;
     float phase = 0.0f, shift = 0.0f, shiftTarget = 0.0f, mix = 0.0f;
     int curTarget = -1, unvoicedHops = 0;
-    float refSemis = 0.0f, autoRef = 0.0f, autoConf = 0.0f, refC = 0.0f, refS = 0.0f, refW = 0.0f, lastMidi = 0.0f, refDecay = 0.999f;
+    float refSemis = 0.0f, autoRef = 0.0f, autoConf = 0.0f, refC = 0.0f, refS = 0.0f, refW = 0.0f, lastMidi = 0.0f, refDecay = 0.999f, prevTau = -1.0f, formDbUsed = 0.0f;
+    bool autoEngaged = false;
+    std::array<Lp, kMaxCh> formant;
     float centre = 0.0f;
     float hyst = 0.62f, transSec = 0.0f, shiftSm = 0.0f, lastDip = 1.0f;
     bool guardBreath = false, gliding = false;

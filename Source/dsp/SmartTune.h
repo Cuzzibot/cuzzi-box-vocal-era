@@ -409,7 +409,7 @@ inline SmartTune::TakeResult SmartTune::analyseTake (const std::vector<FramePub>
     r.vibratoCents = vn > 0 ? (float) (vib / vn) : 0.0f;
     r.slidePct = vt > 0 ? 100.0f * (float) slides / (float) vt : 0.0f;
     // more vibrato / slides -> gentler, more human; steady singer -> firmer
-    r.speed01 = std::clamp (0.90f - 0.006f * r.vibratoCents - 0.002f * r.slidePct, 0.6f, 0.9f);
+    r.speed01 = std::clamp ((12.0f + 2.0f * r.vibratoCents + 0.5f * r.slidePct) * 0.01f, 0.0f, 1.2f); // *100 = ms
     r.human01 = std::clamp (0.10f + 0.006f * r.vibratoCents, 0.10f, 0.35f);
     // median off-key of the input on that key/reference
     std::vector<float> off;
