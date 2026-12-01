@@ -144,7 +144,7 @@ void VocalEraProcessor::updateParams() noexcept
     p.tone.tilt = getP (raw.toneTilt) * 0.01f;
     p.tuneOn = getP (raw.tuneOn) > 0.5f;
     p.tuneMask = tuneMaskAtomic.load();
-    p.tuneSpeed = getP (raw.tuneSpeed) * 0.01f;
+    p.tuneSpeed = getP (raw.tuneSpeed); // milliseconds
     p.tuneHumanize = getP (raw.tuneHumanize) * 0.01f;
     p.tuneRefMode = juce::roundToInt (getP (raw.tuneRefMode));
     p.tuneRefCents = getP (raw.tuneRefCents);
@@ -240,7 +240,8 @@ void VocalEraProcessor::updateParams() noexcept
     // SMART TUNE assist: bounded nudges on top of the user's TUNE settings
     if (p.tuneOn && getP (raw.tuneAutoFix) > 0.5f)
     {
-        p.tuneSpeed = juce::jlimit (0.0f, 1.0f, p.tuneSpeed + asSpeed.load (std::memory_order_relaxed));
+        // speedTrim > 0 means faster (fewer ms), < 0 means more natural
+        p.tuneSpeed = juce::jlimit (0.0f, 200.0f, p.tuneSpeed - asSpeed.load (std::memory_order_relaxed) * 80.0f);
         p.tuneHumanize = juce::jlimit (0.0f, 1.0f, p.tuneHumanize + asHuman.load (std::memory_order_relaxed));
         chain.getPitch().setAssist (asHyst.load (std::memory_order_relaxed), asTrans.load (std::memory_order_relaxed),
                                     asBreath.load (std::memory_order_relaxed), asMask.load (std::memory_order_relaxed));
@@ -283,7 +284,8 @@ void VocalEraProcessor::applyEasyMacros (cb::ChainParams& p) const noexcept
     if (tune > 0.005f)
     {
         p.tuneOn = true;
-        p.tuneSpeed = tune;
+        // Easy TUNE 100 = hard snap (0 ms), low amounts = slower / more natural
+        p.tuneSpeed = 120.0f * (1.0f - tune);
         p.tuneHumanize = juce::jlimit (0.0f, 1.0f, 0.45f - 0.4f * tune);
     }
 }
@@ -506,6 +508,7 @@ void VocalEraProcessor::getStateInformation (juce::MemoryBlock& destData)
     auto state = apvts.copyState();
     state.setProperty ("era", currentEra.load(), nullptr);
     state.setProperty ("version", CUZZI_VERSION_STRING, nullptr);
+    state.setProperty ("tuneSpeedIsMs", true, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, destData);
 }
@@ -522,6 +525,18 @@ void VocalEraProcessor::setStateInformation (const void* data, int sizeInBytes)
             currentPreset.store ((int) tree.getProperty ("preset", -1));
             if (tree.hasProperty ("guide")) guideOn.store ((bool) tree.getProperty ("guide"));
             if (tree.hasProperty ("tapBpm")) tapBpm.store (juce::jlimit (40.0f, 240.0f, (float) tree.getProperty ("tapBpm")));
+            // tuneSpeed used to be 0-100 amount (100 = hard snap). It is now milliseconds.
+            if (! (bool) apvts.state.getProperty ("tuneSpeedIsMs", false))
+            {
+                if (auto* prm = apvts.getParameter (pid::tuneSpeed))
+                {
+                    const float oldAmt = juce::jlimit (0.0f, 100.0f, apvts.getRawParameterValue (pid::tuneSpeed)->load());
+                    const float t = 1.0f - oldAmt * 0.01f;
+                    const float ms = juce::jlimit (0.0f, 200.0f, 4.0f + 400.0f * t * t);
+                    prm->setValueNotifyingHost (prm->convertTo0to1 (ms));
+                }
+                apvts.state.setProperty ("tuneSpeedIsMs", true, nullptr);
+            }
             if (presets != nullptr) presets->noteStateRestored();
         }
 }
@@ -647,7 +662,7 @@ void VocalEraProcessor::applyAnalyze (const cb::dsp::AnalyzeStats& st)
     if (st.key.ok && ! st.key.candidates.empty())
     {
         // tune to the detected key, on the singer's own reference if they are off A440
-        if (std::abs (st.key.tuningCents) > 10.0f) set (pid::tuneRefMode, 1.0f);
+        if (std::abs (st.key.tuningCents) > 25.0f) set (pid::tuneRefMode, 1.0f);
         setKeyResult (st.key);
         if (apvts.getRawParameterValue (pid::easyTune)->load() < 0.5f && apvts.getRawParameterValue (pid::tuneOn)->load() < 0.5f)
             set (pid::easyTune, 30.0f); // natural correction
@@ -685,7 +700,7 @@ juce::String VocalEraProcessor::analyzeSummary() const
     if (s.key.ok && ! s.key.candidates.empty())
     {
         t << "   KEY " << cb::dsp::KeyDetector::name (s.key.candidates[0], true);
-        if (std::abs (s.key.tuningCents) > 10.0f) t << " (" << (s.key.tuningCents > 0 ? "+" : "") << juce::roundToInt (s.key.tuningCents) << "C REF)";
+        if (std::abs (s.key.tuningCents) > 25.0f) t << " (" << (s.key.tuningCents > 0 ? "+" : "") << juce::roundToInt (s.key.tuningCents) << "C REF)";
     }
     return t;
 }
@@ -794,8 +809,8 @@ const cb::dsp::SmartTune::TakeResult& VocalEraProcessor::finishTuneFix()
     setParamValue (pid::tuneScale, (float) r.scale);
     setTuneNoteMask (tuneScaleMask (r.key, r.scale));
     // the singer's own reference when they are clearly off A440
-    setParamValue (pid::tuneRefMode, (std::abs (r.refCents) > 10.0f && r.refConf > 0.15f) ? 1.0f : 0.0f);
-    setParamValue (pid::tuneSpeed, r.speed01 * 100.0f);
+    setParamValue (pid::tuneRefMode, (std::abs (r.refCents) > 25.0f && r.refConf > 0.25f) ? 1.0f : 0.0f);
+    setParamValue (pid::tuneSpeed, r.speed01 * 100.0f); // speed01*100 = ms
     setParamValue (pid::tuneHumanize, r.human01 * 100.0f);
     setParamValue (pid::tuneAutoFix, 1.0f);
     setParamValue (pid::easyTune, 0.0f); // the real TUNE controls now carry the setting
@@ -826,8 +841,8 @@ juce::String VocalEraProcessor::tuneFixSummary() const
     if (! r.ok) return "NOT ENOUGH SINGING - SING A FEW LINES AND TRY AGAIN";
     juce::String t;
     t << tuneKeyNames()[r.key] << (r.scale == 0 ? " MAJ" : " MIN");
-    if (std::abs (r.refCents) > 10.0f && r.refConf > 0.15f) t << "  REF " << (r.refCents >= 0 ? "+" : "") << juce::roundToInt (r.refCents) << "C";
-    t << "  SPEED " << juce::roundToInt (r.speed01 * 100.0f) << "  HUMAN " << juce::roundToInt (r.human01 * 100.0f);
+    if (std::abs (r.refCents) > 25.0f && r.refConf > 0.25f) t << "  REF " << (r.refCents >= 0 ? "+" : "") << juce::roundToInt (r.refCents) << "C";
+    t << "  RETUNE " << juce::roundToInt (r.speed01 * 100.0f) << " MS  HUMAN " << juce::roundToInt (r.human01 * 100.0f);
     t << "  (YOU WERE " << juce::roundToInt (r.medianOffCents) << "C OFF)";
     return t;
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cmath>
 #include <juce_audio_processors/juce_audio_processors.h>
 
 // All parameter IDs live here so the DSP, eras, GUI and tests agree.
@@ -128,6 +129,25 @@ namespace cb::pid
 
 namespace cb
 {
+// Retune styles (ms / humanize %). 0 ms = hard snap, ~16 ms pop, ~80 ms natural.
+struct TuneStyle { const char* name; float retuneMs; float humanize; };
+inline constexpr TuneStyle kTuneStyles[] = {
+    { "NATURAL", 80.0f, 30.0f },
+    { "POP",     16.0f, 12.0f },
+    { "HARD",     0.0f,  0.0f },
+};
+inline int matchingTuneStyle (float retuneMs, float humanize) noexcept
+{
+    int best = -1; float bestD = 12.0f;
+    for (int i = 0; i < 3; ++i)
+    {
+        const float d = std::abs (retuneMs - kTuneStyles[i].retuneMs)
+                      + 0.4f * std::abs (humanize - kTuneStyles[i].humanize);
+        if (d < bestD) { bestD = d; best = i; }
+    }
+    return bestD < 8.0f ? best : -1;
+}
+
     juce::StringArray micNames();
     juce::StringArray echoNoteNames();
     juce::StringArray widthModeNames();
