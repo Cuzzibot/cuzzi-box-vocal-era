@@ -162,7 +162,10 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
                "FULL 8-BAND EQ ON THE EQ SCREEN");
     addDetail ("ECHO", Items { { echoSync, "SYNC" }, { echoNote, "NOTE" }, { echoTime, "TIME" }, { echoFeedback, "FDBK" },
                                { echoLowCut, "LO CUT" }, { echoHighCut, "HI CUT" }, { echoWow, "WOW" }, { echoDuck, "DUCK" } });
-    addDetail ("SPACE", Items { { spaceType, "TYPE" }, { spaceDecay, "DECAY" }, { spacePreDelay, "PRE-DELAY" }, { spaceDamp, "DAMP" }, { spaceDuck, "DUCK" }, { spaceLowCut, "LOW CUT" } });
+    addDetail ("SPACE", Items { { spaceType, "TYPE" }, { spaceDecay, "DECAY" }, { spacePreDelay, "PRE-DELAY" }, { spaceDamp, "DAMP" }, { spaceDuck, "DUCK" }, { duckRelease, "RELEASE" }, { spaceLowCut, "LOW CUT" } },
+               "DUCK: WET DIPS WHILE YOU SING, BLOOMS IN THE GAPS");
+    details.back()->addMeter ("VERB GR", [this] { return proc.meters.spaceDuckDb.exchange (0.0f); });
+    details.back()->addMeter ("ECHO GR", [this] { return proc.meters.echoDuckDb.exchange (0.0f); });
     addDetail ("WIDTH", Items { { widthMode, "MODE" }, { dblDetune, "DETUNE" }, { dblDelay, "DELAY" }, { widthLowCut, "TONE (LOW CUT)" } });
     addDetail ("RIDE", Items { { ride, "AMOUNT" }, { rideTarget, "TARGET" }, { rideSpeed, "SPEED" } },
                "VOCAL RIDER: RIDES LEVEL BEFORE THE MIC STAGE");
@@ -206,7 +209,7 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
     }
 
     tuneKey.getProperties().set ("cbDome", true);
-    tuneKey.setTooltip ("TUNE screen (pitch correction - DSP in phase 2). ESC to return.");
+    tuneKey.setTooltip ("TUNE screen: pitch correction, key/scale, REF. ESC to return.");
     tuneKey.onClick = [this]
     {
         proc.triggerUiSound (UiSound::Clunk);
@@ -233,6 +236,22 @@ VocalEraEditor::VocalEraEditor (VocalEraProcessor& p)
         startAutoKey();
     };
     addAndMakeVisible (autoKey);
+
+    // TRACK: low-latency mode for recording through the plug-in (latching key)
+    trackKey.getProperties().set ("cbKey", true);
+    trackKey.setClickingTogglesState (true);
+    trackAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, pid::trackMode, trackKey);
+    trackKey.setTooltip ("TRACK: low-latency mode for recording through the plug-in (TUNE uses a short "
+                         "window, DRIVE 2x oversampling). Release it for full MIX quality.");
+    trackKey.onClick = [this]
+    {
+        proc.triggerUiSound (UiSound::Clunk);
+        const bool t = trackKey.getToggleState();
+        const double sr = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0;
+        const double ms = 1000.0 * proc.getLatencyForMode (t) / sr;
+        toast ((t ? "TRACK MODE  " : "MIX MODE  ") + juce::String (ms, 1) + " MS LATENCY");
+    };
+    addAndMakeVisible (trackKey);
 
     powerLamp.setTooltip ("Power: lamp lit = active, click to bypass");
     powerLamp.onClick = [this]
@@ -396,6 +415,7 @@ void VocalEraEditor::resized()
 
     powerLamp.setBounds (juce::Rectangle<int> (24, 24).withCentre (L::lampCentre().toInt()));
     soundButton.setBounds (juce::Rectangle<int> (29, 29).withCentre (L::speakerCentre().toInt()));
+    trackKey.setBounds (L::trackKey().toNearestInt());
     advanced.setBounds (getLocalBounds().reduced (14));
     advanced.onClose = [this] { proc.triggerUiSound (UiSound::Tick); setAdvancedVisible (false); };
     background = {};

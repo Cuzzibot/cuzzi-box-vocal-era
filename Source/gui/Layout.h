@@ -42,4 +42,6 @@ inline juce::Rectangle<float> deckLabel (int index)
 }
 inline juce::Point<float> lampCentre()    { return { 680.0f, 384.0f }; }
 inline juce::Point<float> speakerCentre() { return { 722.0f, 384.0f }; }
+// latching TRACK (low latency) key under the lamp + speaker
+inline juce::Rectangle<float> trackKey()  { return { 664.0f, 414.0f, 78.0f, 24.0f }; }
 } // namespace cb::ui::layout

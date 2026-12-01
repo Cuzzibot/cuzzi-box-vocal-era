@@ -62,6 +62,30 @@ SectionDetail::SectionDetail (juce::AudioProcessorValueTreeState& apvts, const j
 
 SectionDetail::~SectionDetail() = default;
 
+void SectionDetail::addMeter (const juce::String& label, std::function<float()> read)
+{
+    meters.push_back ({ label, std::move (read), 0.0f });
+}
+
+void SectionDetail::visibilityChanged()
+{
+    if (isVisible() && ! meters.empty()) startTimerHz (30);
+    else stopTimer();
+}
+
+void SectionDetail::timerCallback()
+{
+    bool changed = false;
+    for (auto& m : meters)
+    {
+        const float v = m.read ? m.read() : 0.0f;              // <= 0 dB
+        const float next = v < m.db ? v : m.db * 0.85f + v * 0.15f; // fast down, eased back
+        if (std::abs (next - m.db) > 0.01f) changed = true;
+        m.db = next;
+    }
+    if (changed) repaint (getLocalBounds().removeFromTop (40));
+}
+
 void SectionDetail::paintOverChildren (juce::Graphics& g)
 {
     drawDialGlassReflection (g, getLocalBounds().toFloat());
@@ -106,6 +130,29 @@ void SectionDetail::paint (juce::Graphics& g)
     g.drawText (title, glass.reduced (14.0f, 8.0f).removeFromTop (18.0f), juce::Justification::centredLeft, false);
     g.setColour (greenDim);
     g.fillRect (glass.getX() + 14.0f, glass.getY() + 28.0f, glass.getWidth() - 90.0f, 1.0f);
+    if (! meters.empty())
+    {
+        // gain-reduction bars (0..-18 dB), right of the title
+        auto row = glass.reduced (14.0f, 8.0f).removeFromTop (18.0f);
+        row.removeFromRight (64.0f);
+        auto area = row.removeFromRight (230.0f);
+        const float w = area.getWidth() / (float) meters.size();
+        g.setFont (font (9.5f));
+        for (auto& m : meters)
+        {
+            auto cell = area.removeFromLeft (w).reduced (4.0f, 3.0f);
+            g.setColour (green.withAlpha (0.8f));
+            g.drawText (m.label, cell.removeFromLeft (40.0f), juce::Justification::centredLeft, false);
+            auto readout = cell.removeFromRight (36.0f);
+            auto bar = cell.reduced (2.0f, 3.0f);
+            g.setColour (greenDim.withAlpha (0.6f));
+            g.drawRect (bar, 1.0f);
+            const float frac = juce::jlimit (0.0f, 1.0f, -m.db / 18.0f);
+            g.setColour (amber);
+            g.fillRect (bar.reduced (1.5f).withWidth ((bar.getWidth() - 3.0f) * frac));
+            g.drawText (juce::String (m.db, 1), readout, juce::Justification::centredRight, false);
+        }
+    }
     if (hint.isNotEmpty())
     {
         g.setFont (font (10.0f, false));

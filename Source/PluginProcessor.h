@@ -71,6 +71,8 @@ public:
     const cb::dsp::KeyResult& getKeyResult() const noexcept { return keyResult; }
     void setKeyResult (const cb::dsp::KeyResult& r);    // tests / previews
     int getKeyCandidateIndex() const noexcept { return keyCandidateIndex; }
+    // latency the chain reports in MIX (false) or TRACK (true) mode at the current rate
+    int getLatencyForMode (bool track) const noexcept { return chain.getLatencySamples (track); }
     void applyKeyCandidate (int index);                 // sets tuner key + scale (+ note mask)
     void cycleKeyCandidate();                           // AUTO KEY pressed again
     int keyResultVersion() const noexcept { return keyVersion; }
@@ -80,7 +82,8 @@ public:
     {
         std::atomic<float> inPeak { 0.0f }, outPeak { 0.0f }, compGrDb { 0.0f },
                            deessGrDb { 0.0f }, resCutDb { 0.0f }, rideDb { 0.0f }, pitchIn { -1.0f }, pitchOut { -1.0f }, bpm { 120.0f }, echoMs { 375.0f },
-                           tuneRefCents { 0.0f }, tuneAutoRefCents { 0.0f }, tuneAutoRefConf { 0.0f };
+                           tuneRefCents { 0.0f }, tuneAutoRefCents { 0.0f }, tuneAutoRefConf { 0.0f },
+                           echoDuckDb { 0.0f }, spaceDuckDb { 0.0f }; // return ducking (<= 0 dB, GUI decays)
         std::atomic<bool> hostHasTempo { false }, hostPlaying { false };
     } meters;
 
@@ -101,6 +104,10 @@ private:
     juce::AudioProcessorParameter* bypassParam = nullptr;
     juce::AudioBuffer<float> bypassDelay; // latency-matched bypass
     int bypassWritePos = 0;
+    // TRACK/MIX switch: fade out (old mode), switch + report latency, fade in
+    int modeFade = 0;            // 0 idle, 1 = fading in after a switch
+    static constexpr int kModeFadeLen = 256;
+    void applyTrackModeSwitch (float* const* ch, int nc, int n) noexcept;
 
     // cached raw parameter pointers (lock-free reads on the audio thread)
     struct Raw
@@ -116,7 +123,8 @@ private:
             *spaceType, *spaceDecay, *spacePreDelay, *spaceDamp, *spaceDuck, *spaceLowCut,
             *dblDelay, *dblDetune, *widthMode, *widthLowCut,
             *ride, *rideTarget, *rideSpeed, *toneTilt,
-            *tuneOn, *tuneSpeed, *tuneHumanize, *tuneRefMode, *tuneRefCents;
+            *tuneOn, *tuneSpeed, *tuneHumanize, *tuneRefMode, *tuneRefCents,
+            *trackMode, *duckRelease;
     } raw {};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (VocalEraProcessor)

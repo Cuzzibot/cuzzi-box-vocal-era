@@ -6,7 +6,8 @@
 
 namespace cb::dsp
 {
-// DRIVE: oversampled (8x, polyphase IIR, integer latency) saturation with
+// DRIVE: oversampled (8x, polyphase IIR, integer latency; 2x in the low-latency
+// TRACK mode, a little more aliasing at high drive) saturation with
 // three flavours:
 //   Tape    - symmetric soft compression with a pre/de-emphasis tilt
 //   Tube    - biased (asymmetric) curve for even harmonics
@@ -22,6 +23,9 @@ public:
         oversampler = std::make_unique<juce::dsp::Oversampling<float>> (
             (size_t) numCh, 3, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
         oversampler->initProcessing ((size_t) maxBlock);
+        oversamplerLow = std::make_unique<juce::dsp::Oversampling<float>> (
+            (size_t) numCh, 1, juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
+        oversamplerLow->initProcessing ((size_t) maxBlock);
         const float osRate = (float) sampleRate * 4.0f;
         driveSm.reset (osRate, 0.03);
         wetSm.reset (osRate, 0.03);
@@ -36,6 +40,7 @@ public:
     void reset() noexcept
     {
         if (oversampler) oversampler->reset();
+        if (oversamplerLow) oversamplerLow->reset();
         emphasis.reset(); deemphasis.reset(); dc.reset();
         driveSm.setCurrentAndTargetValue (driveSm.getTargetValue());
         wetSm.setCurrentAndTargetValue (wetSm.getTargetValue());
@@ -43,9 +48,18 @@ public:
         biasSm.setCurrentAndTargetValue (biasSm.getTargetValue());
     }
 
-    int getLatencySamples() const noexcept
+    int getLatencySamples() const noexcept { return getLatencySamples (lowLatency); }
+    int getLatencySamples (bool low) const noexcept
     {
-        return oversampler ? (int) std::lround (oversampler->getLatencyInSamples()) : 0;
+        auto* os = low ? oversamplerLow.get() : oversampler.get();
+        return os ? (int) std::lround (os->getLatencyInSamples()) : 0;
+    }
+    // audio thread, between blocks; no allocation
+    void setLowLatency (bool low) noexcept
+    {
+        if (low == lowLatency) return;
+        lowLatency = low;
+        if (auto* os = low ? oversamplerLow.get() : oversampler.get()) os->reset();
     }
 
     void process (juce::dsp::AudioBlock<float>& block, float amount01, int mode, float maxDriveDb, float bias01) noexcept
@@ -67,7 +81,8 @@ public:
             }
 
         auto sub = block.getSubsetChannelBlock (0, (size_t) chs);
-        auto up = oversampler->processSamplesUp (sub);
+        auto& os = lowLatency ? *oversamplerLow : *oversampler;
+        auto up = os.processSamplesUp (sub);
         const int un = (int) up.getNumSamples();
 
         for (int i = 0; i < un; ++i)
@@ -94,7 +109,7 @@ public:
             }
         }
 
-        oversampler->processSamplesDown (sub);
+        os.processSamplesDown (sub);
 
         for (int c = 0; c < chs; ++c)
         {
@@ -110,7 +125,8 @@ public:
 
 private:
     int numCh = 2;
-    std::unique_ptr<juce::dsp::Oversampling<float>> oversampler;
+    std::unique_ptr<juce::dsp::Oversampling<float>> oversampler, oversamplerLow;
+    bool lowLatency = false;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> driveSm { 1.0f }, compSm { 1.0f };
     juce::SmoothedValue<float> wetSm, biasSm;
     Biquad emphasis, deemphasis;

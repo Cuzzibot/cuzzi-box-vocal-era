@@ -27,34 +27,56 @@ namespace cb::dsp
 //    sustained notes). Falls back to a clean pure delay when no shift is needed.
 //  * Latency: fixed (16 ms), reported always so timing never jumps when TUNE
 //    is switched; with TUNE off the path is a pure delay.
+//  * Low-latency (TRACK) variant: 4.8 ms delay, 13.5 ms analysis window. The
+//    dual-tap grain shifter needs ~1 period of delay *per side*, so TRACK uses
+//    a single moving tap instead that jumps by exactly one detected period
+//    (with a short crossfade) when it reaches either end of its 0..2L range.
+//    Works for notes whose period fits (>= ~105 Hz, G#2); lower notes pass
+//    uncorrected. The correction trails the audio it was measured on by a few
+//    ms more, so hard snap is a little less tight on fast note changes.
 class PitchSlot
 {
 public:
     void prepare (double sampleRate, int /*maxBlock*/)
     {
         fs = (float) sampleRate;
-        L = std::max (16, (int) std::lround (0.016 * sampleRate));
-        wMax = 2.0f * ((float) L - 2.0f);
+        Lfull = std::max (16, (int) std::lround (0.016 * sampleRate));
+        Llow = std::max (16, (int) std::lround (0.00483 * sampleRate));
         int size = 1;
-        while (size < 2 * L + 16) size <<= 1;
+        while (size < 2 * Lfull + 16) size <<= 1;
         mask = size - 1;
         for (auto& b : buf) b.assign ((size_t) size, 0.0f);
 
         dec = std::max (1, (int) std::lround (sampleRate / 12000.0));
         fsd = fs / (float) dec;
-        N = (int) (0.020f * fsd);
+        Nfull = (int) (0.020f * fsd);
+        Nlow = (int) (0.0135f * fsd);
         tauMax = (int) (fsd / 70.0f);
         tauMin = std::max (2, (int) (fsd / 1100.0f));
         hop = std::max (1, (int) (0.0033f * fsd));
         refDecay = std::exp (-((float) hop / fsd) / 4.0f); // ~4 s of held singing
         detSize = 1;
-        while (detSize < N + tauMax + 4) detSize <<= 1;
+        while (detSize < Nfull + tauMax + 4) detSize <<= 1;
         det.assign ((size_t) detSize, 0.0f);
         diff.assign ((size_t) tauMax + 2, 0.0f);
         lp1.c = makeBiquad (FType::LowPass, sampleRate, 2200.0, 0.707);
         lp2.c = lp1.c;
+        applyMode();
         reset();
     }
+
+    // false = full quality (16 ms), true = low latency (4.5 ms). Call from the
+    // audio thread between blocks (no allocation); the output should be faded
+    // around the switch because the delay tap jumps.
+    void setLowLatency (bool low) noexcept
+    {
+        if (low == lowLatency) return;
+        lowLatency = low;
+        applyMode();
+        W = std::min (W, wMax); wTarget = std::min (wTarget, wMax);
+        tapD = oldD = (float) L; xfade = 0.0f;
+    }
+    bool isLowLatency() const noexcept { return lowLatency; }
 
     void reset() noexcept
     {
@@ -62,12 +84,13 @@ public:
         std::fill (det.begin(), det.end(), 0.0f);
         lp1.reset(); lp2.reset();
         wp = 0; detW = 0; decCount = 0; hopCount = 0;
-        phase = 0.0f; W = wMax; wTarget = wMax;
+        phase = 0.0f; W = wMax; wTarget = wMax; tapD = oldD = (float) L; xfade = 0.0f;
         shift = 0.0f; shiftTarget = 0.0f; mix = 0.0f;
         curTarget = -1; unvoicedHops = 0; autoRef = 0.0f; autoConf = 0.0f; refC = refS = refW = 0.0f; lastMidi = 0.0f; centre = 0.0f; detectedMidi = -1.0f; outMidi = -1.0f; voiced = false; periodic = false;
     }
 
     int getLatencySamples() const noexcept { return L; }
+    int getLatencySamples (bool low) const noexcept { return low ? Llow : Lfull; }
     float getReferenceCents() const noexcept { return refSemis * 100.0f; }       // grid in use
     float getAutoReferenceCents() const noexcept { return autoRef * 100.0f; }    // singer's estimate
     float getAutoReferenceConfidence() const noexcept { return autoConf; }       // 0..1
@@ -110,11 +133,18 @@ public:
             shift = shiftTarget + kShift * (shift - shiftTarget);
             // shift only periodic (voiced) frames; consonants, breaths and plosives
             // pass through the clean delay so transients aren't doubled or moved
-            const float wantMix = (periodic && std::abs (shift) > 0.004f) ? 1.0f : 0.0f;
+            const bool fits = ! lowLatency || period <= (float) (2 * L - 8);
+            const float wantMix = (periodic && fits && std::abs (shift) > 0.004f) ? 1.0f : 0.0f;
             mix = wantMix + kMix * (mix - wantMix);
             W = wTarget + kW * (W - wTarget);
 
             const float ratio = std::exp2 (shift / 12.0f);
+            if (lowLatency)
+            {
+                processLowSample (ch, numCh, i, ratio);
+                wp = (wp + 1) & mask;
+                continue;
+            }
             phase += (1.0f - ratio) / W;
             phase -= std::floor (phase);
             const float p2 = phase + 0.5f - std::floor (phase + 0.5f);
@@ -140,6 +170,53 @@ public:
     }
 
 private:
+    // TRACK shifter: one tap moving at (1 - ratio) samples/sample inside
+    // [2, 2L-2]; at an end it jumps by one period (seamless on periodic sound)
+    // and the old position fades out over a short crossfade.
+    void processLowSample (float* const* ch, int numCh, int i, float ratio) noexcept
+    {
+        if (mix <= 1.0e-4f) { tapD = (float) L; xfade = 0.0f; } // re-centre while idle
+        else
+        {
+            tapD += 1.0f - ratio;
+            if (xfade > 0.0f) oldD += 1.0f - ratio;
+            const float P = std::max (8.0f, period);
+            const float lo = 2.0f, hi = (float) (2 * L - 3);
+            if ((tapD < lo && tapD + P <= hi) || (tapD > hi && tapD - P >= lo))
+            {
+                oldD = tapD;
+                tapD += tapD < lo ? P : -P;
+                xfLen = std::clamp (P * 0.25f, 16.0f, 96.0f);
+                xfade = 1.0f;
+            }
+            tapD = std::clamp (tapD, lo, hi);
+            oldD = std::clamp (oldD, lo, hi);
+        }
+        const float xg = xfade > 0.0f ? 0.5f - 0.5f * std::cos (kPi * xfade) : 0.0f; // old tap weight
+        for (int c = 0; c < numCh; ++c)
+        {
+            const auto& b = buf[(size_t) c];
+            const float dry = b[(size_t) ((wp - L) & mask)];
+            float y = dry;
+            if (mix > 1.0e-4f)
+            {
+                float sh = read (b, tapD);
+                if (xg > 0.0f) sh = xg * read (b, oldD) + (1.0f - xg) * sh;
+                y = dry + mix * (sh - dry);
+            }
+            ch[c][i] = y;
+        }
+        if (xfade > 0.0f) xfade = std::max (0.0f, xfade - 1.0f / xfLen);
+    }
+
+    void applyMode() noexcept
+    {
+        L = lowLatency ? Llow : Lfull;
+        N = lowLatency ? Nlow : Nfull;
+        tauMax = std::min ((int) (fsd / (lowLatency ? 75.0f : 70.0f)), (int) diff.size() - 2);
+        wMax = 2.0f * ((float) L - 2.0f);
+    }
+
     float read (const std::vector<float>& b, float d) const noexcept
     {
         const float pos = (float) wp - d;
@@ -241,6 +318,7 @@ private:
 
         // pitch-synchronous grain: W = 2k periods, <= wMax
         const float P = fs / hz;
+        period = P;
         const float k = std::floor (wMax / (2.0f * P));
         wTarget = k >= 1.0f ? 2.0f * k * P : wMax;
     }
@@ -280,7 +358,10 @@ private:
         void reset() noexcept { s1 = s2 = 0; } };
 
     float fs = 48000.0f, fsd = 12000.0f, wMax = 1000.0f, W = 1000.0f, wTarget = 1000.0f;
-    int L = 576, mask = 2047, wp = 0;
+    int L = 576, Lfull = 768, Llow = 216, mask = 2047, wp = 0;
+    int Nfull = 240, Nlow = 162;
+    bool lowLatency = false;
+    float tapD = 216.0f, oldD = 216.0f, xfade = 0.0f, xfLen = 32.0f, period = 400.0f;
     std::array<std::vector<float>, kMaxCh> buf;
     int dec = 4, N = 480, tauMax = 184, tauMin = 10, hop = 64, detSize = 1024, detW = 0, decCount = 0, hopCount = 0;
     std::vector<float> det, diff;

@@ -483,6 +483,167 @@ int main()
         CHECK (a2k < 1.5f, "Space low-cut: cuts the mids");
     }
 
+    // 5g) TRACK (low-latency) mode: reported latency, dry alignment, click-free
+    //     switching, and the short-window TUNE still lands on pitch
+    {
+        auto dryImpulse = [] (VocalEraProcessor& p)
+        {
+            setParam (p, cb::pid::mix, 0.0f);
+            for (int i = 0; i < 10; ++i) { juce::AudioBuffer<float> z (2, 256); z.clear(); juce::MidiBuffer m; p.processBlock (z, m); }
+            int where = -1;
+            for (int b = 0; b < 8 && where < 0; ++b)
+            {
+                juce::AudioBuffer<float> buf (2, 256); buf.clear();
+                if (b == 0) { buf.setSample (0, 10, 1.0f); buf.setSample (1, 10, 1.0f); }
+                juce::MidiBuffer m; p.processBlock (buf, m);
+                for (int i = 0; i < 256; ++i) if (std::abs (buf.getSample (0, i)) > 0.5f) { where = b * 256 + i; break; }
+            }
+            return where - 10;
+        };
+        VocalEraProcessor pm, pt;
+        pm.prepareToPlay (48000.0, 256);
+        setParam (pt, cb::pid::trackMode, 1.0f);
+        pt.prepareToPlay (48000.0, 256);
+        const int latM = pm.getLatencySamples(), latT = pt.getLatencySamples();
+        const int dM = dryImpulse (pm), dT = dryImpulse (pt);
+        std::cout << "TRACK mode @48k: MIX latency " << latM << " smp (" << latM / 48.0 << " ms), TRACK " << latT
+                  << " smp (" << latT / 48.0 << " ms); dry impulse MIX " << dM << ", TRACK " << dT << std::endl;
+        CHECK (latT < 240, "TRACK: latency not under 5 ms");
+        CHECK (dM == latM && dT == latT, "TRACK: dry path not aligned to the reported latency");
+
+        // live switch: latency follows, no big steps in the output
+        VocalEraProcessor ps;
+        ps.prepareToPlay (48000.0, 256);
+        ps.loadEra (2);
+        setParam (ps, cb::pid::tuneOn, 1.0f);
+        float maxStep = 0.0f, prev = 0.0f; bool finite = true;
+        for (int b = 0; b < 400; ++b)
+        {
+            if (b == 150) setParam (ps, cb::pid::trackMode, 1.0f);
+            if (b == 300) setParam (ps, cb::pid::trackMode, 0.0f);
+            juce::AudioBuffer<float> buf (2, 256);
+            for (int i = 0; i < 256; ++i)
+            {
+                const float t = (float) (b * 256 + i) / 48000.0f;
+                const float v = 0.2f * std::sin (2.0f * juce::MathConstants<float>::pi * 220.0f * t);
+                buf.setSample (0, i, v); buf.setSample (1, i, v);
+            }
+            juce::MidiBuffer m; ps.processBlock (buf, m);
+            for (int i = 0; i < 256; ++i) { const float v = buf.getSample (0, i); finite &= std::isfinite (v); if (b > 20) maxStep = std::max (maxStep, std::abs (v - prev)); prev = v; }
+            if (b == 200) CHECK (ps.getLatencySamples() == latT, "TRACK: live switch did not report the low latency");
+        }
+        CHECK (ps.getLatencySamples() == latM, "TRACK: switching back did not restore the MIX latency");
+        std::cout << "TRACK live switch: max sample step " << maxStep << std::endl;
+        CHECK (finite && maxStep < 0.12f, "TRACK: switching clicks");
+
+        // short-window TUNE accuracy (incl. a low male note -> single-period grains)
+        auto zc = [] (const std::vector<float>& y, int from, float fs)
+        {
+            double first = -1, last = 0; int count = 0;
+            for (size_t i = (size_t) from + 1; i < y.size(); ++i)
+                if (y[i - 1] < 0.0f && y[i] >= 0.0f)
+                {
+                    const double t = (double) (i - 1) + y[i - 1] / (double) (y[i - 1] - y[i]);
+                    if (first < 0) first = t; else ++count;
+                    last = t;
+                }
+            return count > 0 ? (float) (fs * count / (last - first)) : 0.0f;
+        };
+        for (auto [inHz, target] : { std::pair { 445.0f, 440.0f }, std::pair { 111.5f, 110.0f } })
+            for (bool low : { false, true })
+            {
+                cb::dsp::PitchSlot slot;
+                slot.setLowLatency (low);
+                slot.prepare (48000.0, 256);
+                std::vector<float> y, blk (256);
+                float mstep = 0.0f, pv = 0.0f;
+                for (int b = 0; b < 600; ++b)
+                {
+                    for (int i = 0; i < 256; ++i)
+                    {
+                        const float t = (float) (b * 256 + i) / 48000.0f;
+                        blk[(size_t) i] = 0.4f * std::sin (2.0f * juce::MathConstants<float>::pi * inHz * t)
+                                        + 0.15f * std::sin (2.0f * juce::MathConstants<float>::pi * 2.0f * inHz * t);
+                    }
+                    float* chs[1] = { blk.data() };
+                    slot.process (chs, 1, 256, true, 0xFFF, 1.0f, 0.0f);
+                    for (float v : blk) { y.push_back (v); if (b > 100) mstep = std::max (mstep, std::abs (v - pv)); pv = v; }
+                }
+                const float f = zc (y, (int) (1.5f * 48000.0f), 48000.0f);
+                const float errC = 1200.0f * std::log2 (f / target);
+                std::cout << "Tune " << (low ? "TRACK" : "MIX  ") << " " << inHz << " Hz -> " << f << " Hz (" << errC
+                          << " ct from " << target << "), max step " << mstep << std::endl;
+                CHECK (std::abs (errC) < 6.0f, "Tune " << (low ? "TRACK" : "MIX") << " not landing on pitch at " << inHz << " Hz");
+                CHECK (mstep < 0.12f, "Tune output discontinuities");
+            }
+    }
+
+    // 5h) Auto-duck on the echo + reverb returns, keyed from the dry vocal:
+    //     wet level while singing vs in the gaps, and the RELEASE control
+    {
+        const float fs = 48000.0f;
+        // 1.2 s phrase, 1.2 s gap, x4; harmonic "vowel" with a little vibrato
+        std::vector<float> in;
+        float ph = 0.0f;
+        for (int k = 0; k < 4; ++k)
+            for (int i = 0; i < (int) (2.4f * fs); ++i)
+            {
+                const float t = (float) i / fs;
+                const bool sing = t < 1.2f;
+                const float f0 = 196.0f * (1.0f + 0.004f * std::sin (2.0f * juce::MathConstants<float>::pi * 5.0f * t));
+                ph += 2.0f * juce::MathConstants<float>::pi * f0 / fs;
+                if (ph > 6.2831853f) ph -= 6.2831853f;
+                float v = 0.0f;
+                for (int h = 1; h <= 8; ++h) v += 0.2f / (float) h * std::sin (ph * (float) h);
+                const float env = sing ? std::min (1.0f, std::min (t, 1.2f - t) / 0.02f) : 0.0f;
+                in.push_back (v * env);
+            }
+        auto render = [&] (float space, float echo, float duck, float relMs)
+        {
+            VocalEraProcessor p;
+            p.prepareToPlay (fs, 256);
+            p.loadEra (2);
+            for (auto [id, v] : { std::pair { cb::pid::space, space }, std::pair { cb::pid::echo, echo }, std::pair { cb::pid::spaceDuck, duck },
+                                  std::pair { cb::pid::echoDuck, duck }, std::pair { cb::pid::duckRelease, relMs }, std::pair { cb::pid::width, 0.0f },
+                                  std::pair { cb::pid::ride, 0.0f } })
+                setParam (p, id, v);
+            std::vector<float> out;
+            for (size_t pos = 0; pos + 256 <= in.size(); pos += 256)
+            {
+                juce::AudioBuffer<float> buf (2, 256);
+                for (int i = 0; i < 256; ++i) { buf.setSample (0, i, in[pos + (size_t) i]); buf.setSample (1, i, in[pos + (size_t) i]); }
+                juce::MidiBuffer m; p.processBlock (buf, m);
+                for (int i = 0; i < 256; ++i) out.push_back (buf.getSample (0, i));
+            }
+            return out;
+        };
+        const auto dry = render (0.0f, 0.0f, 0.0f, 250.0f);
+        const int lat = 774;
+        auto wetDb = [&] (const std::vector<float>& y, float from, float to) // average over phrases 2-4
+        {
+            double e = 0.0; long cnt = 0;
+            for (int k = 1; k < 4; ++k)
+                for (int i = (int) ((2.4f * k + from) * fs); i < (int) ((2.4f * k + to) * fs); ++i)
+                {
+                    const size_t j = (size_t) (i + lat);
+                    if (j >= y.size()) break;
+                    const double w = y[j] - dry[j];
+                    e += w * w; ++cnt;
+                }
+            return (float) juce::Decibels::gainToDecibels (std::sqrt (e / std::max (1L, cnt)), -120.0);
+        };
+        const auto w0 = render (40.0f, 30.0f, 0.0f, 250.0f), w35 = render (40.0f, 30.0f, 35.0f, 250.0f);
+        const auto w35fast = render (40.0f, 30.0f, 35.0f, 80.0f), w35slow = render (40.0f, 30.0f, 35.0f, 1200.0f);
+        const float sing0 = wetDb (w0, 0.3f, 1.15f), sing35 = wetDb (w35, 0.3f, 1.15f);
+        const float gap0 = wetDb (w0, 1.3f, 1.8f), gap35 = wetDb (w35, 1.3f, 1.8f);
+        const float earlyFast = wetDb (w35fast, 1.25f, 1.45f), earlySlow = wetDb (w35slow, 1.25f, 1.45f), early0 = wetDb (w0, 1.25f, 1.45f);
+        std::cout << "Auto-duck 35%: wet while singing " << sing35 - sing0 << " dB vs no duck; in gaps " << gap35 - gap0
+                  << " dB; first 200 ms of the gap: release 80 ms " << earlyFast - early0 << " dB, 1200 ms " << earlySlow - early0 << " dB" << std::endl;
+        CHECK (sing35 - sing0 < -4.0f, "Auto-duck: wet not dipping while singing");
+        CHECK (gap35 - gap0 > -2.5f, "Auto-duck: wet not blooming back in the gaps");
+        CHECK (earlySlow < earlyFast - 2.0f, "Auto-duck: RELEASE has no audible effect");
+    }
+
     // 6) CPU
     {
         VocalEraProcessor p;

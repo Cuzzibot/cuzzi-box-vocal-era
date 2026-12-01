@@ -42,8 +42,9 @@ public:
     // in: dry vocal (numCh), key: duck activity, out: echo return added into out
     void process (const float* const* in, int numCh, int n, const float* key, float* const* out,
                   float amount01, float delayMs, float feedback01, float lowCutHz, float highCutHz,
-                  float wow01, float duck01) noexcept
+                  float wow01, float duck01, float duckReleaseMs = 250.0f) noexcept
     {
+        duck.setRelease (duckReleaseMs);
         const float target = std::clamp (delayMs * 0.001f * sr, 2.0f, (float) lines[0].capacity() - 400.0f);
         if (delaySamples < 0.0f) delaySamples = target;
         levelSm.setTargetValue (std::pow (amount01, 1.3f) * 0.9f);
@@ -91,6 +92,9 @@ private:
     std::array<DelayLine, 2> lines;
     std::array<Biquad, 2> lowCut, highCut;
     DuckGain duck;
+public:
+    float takeDuckDb() noexcept { return duck.takeMinDb(); }
+private:
     juce::SmoothedValue<float> levelSm, fbSm;
 };
 } // namespace cb::dsp

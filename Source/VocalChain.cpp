@@ -21,9 +21,11 @@ void VocalChain::prepare (double sampleRate, int maxBlockSize, int numChannels)
     space.prepare (sr);
     width.prepare (sr);
 
-    latency = pitch.getLatencySamples() + sat.getLatencySamples() + width.getLatencySamples();
+    latencyFull = pitch.getLatencySamples (false) + sat.getLatencySamples (false) + width.getLatencySamples();
+    latencyLow  = pitch.getLatencySamples (true)  + sat.getLatencySamples (true)  + width.getLatencySamples();
+    latency = trackMode ? latencyLow : latencyFull;
 
-    for (auto& d : dryLine) d.resize (latency + 8);
+    for (auto& d : dryLine) d.resize (std::max (latencyFull, latencyLow) + 8);
     dryBuf.setSize (2, maxBlock, false, true, false);
     fxIn.setSize (2, maxBlock, false, true, false);
     echoBuf.setSize (2, maxBlock, false, true, false);
@@ -34,6 +36,15 @@ void VocalChain::prepare (double sampleRate, int maxBlockSize, int numChannels)
     mixSm.reset (sr, 0.03);
     bypassSm.reset (sr, 0.02);
     reset();
+}
+
+void VocalChain::setTrackMode (bool track) noexcept
+{
+    if (track == trackMode) return;
+    trackMode = track;
+    pitch.setLowLatency (track);
+    sat.setLowLatency (track);
+    latency = track ? latencyLow : latencyFull;
 }
 
 void VocalChain::reset()
@@ -129,7 +140,8 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
     duckKey.process (fxIn.getArrayOfReadPointers(), nc, n, key.data());
 
     echo.process (fxIn.getArrayOfReadPointers(), nc, n, key.data(), echoBuf.getArrayOfWritePointers(),
-                  p.echo, p.echoMs, p.echoFeedback, p.echoLowCut, p.echoHighCut, p.echoWow, p.echoDuck);
+                  p.echo, p.echoMs, p.echoFeedback, p.echoLowCut, p.echoHighCut, p.echoWow, p.echoDuck, p.duckReleaseMs);
+    meters.echoDuckDb = std::min (meters.echoDuckDb, echo.takeDuckDb());
 
     for (int c = 0; c < nc; ++c)
     {
@@ -138,7 +150,8 @@ void VocalChain::process (float* const* ch, int numChannels, int n, const ChainP
     }
 
     space.process (fxIn.getArrayOfReadPointers(), nc, n, key.data(), ch,
-                   p.space, p.spaceType, p.spaceDecay, p.spacePreDelay, p.spaceDamp, p.spaceDuck, p.spaceLowCut);
+                   p.space, p.spaceType, p.spaceDecay, p.spacePreDelay, p.spaceDamp, p.spaceDuck, p.spaceLowCut, p.duckReleaseMs);
+    meters.spaceDuckDb = std::min (meters.spaceDuckDb, space.takeDuckDb());
 
     // 11) Width (doubler + widener)
     width.process (ch, nc, n, p.width, p.widthMode, p.dblDelay, p.dblDetune, p.widthLowCut);

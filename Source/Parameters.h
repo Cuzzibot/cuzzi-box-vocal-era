@@ -9,6 +9,7 @@ namespace cb::pid
     inline constexpr const char* inTrim   = "inTrim";
     inline constexpr const char* mic      = "mic";
     inline constexpr const char* bypass   = "bypass";
+    inline constexpr const char* trackMode = "trackMode"; // low-latency TRACK mode
     inline constexpr const char* mix      = "mix";
     inline constexpr const char* output   = "output";
 
@@ -79,6 +80,7 @@ namespace cb::pid
     inline constexpr const char* spacePreDelay = "spacePreDelay";
     inline constexpr const char* spaceDamp     = "spaceDamp";
     inline constexpr const char* spaceDuck     = "spaceDuck";
+    inline constexpr const char* duckRelease   = "duckRelease"; // echo + space duck recovery
     inline constexpr const char* spaceLowCut   = "spaceLowCut";   // low-cut on the reverb return (Hz)
     // Advanced: width / doubler
     inline constexpr const char* widthMode   = "widthMode";   // Micro Shift / Doubler / Wide

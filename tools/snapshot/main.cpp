@@ -3,6 +3,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "Parameters.h"
 
 int main (int argc, char** argv)
 {
@@ -128,8 +129,17 @@ int main (int argc, char** argv)
     ok &= write (*editor, "vocal-era-gui-autokey.png", 1.0f);
 
     editor->showDialScreen (VocalEraEditor::secSpace, false);
-    settle (5);
+    proc.meters.spaceDuckDb.store (-8.0f); // what the duck meters show while singing
+    proc.meters.echoDuckDb.store (-5.5f);
+    settle (2);
     ok &= write (*editor, "vocal-era-gui-space-detail.png", 1.0f);
+
+    // TRACK (low-latency) key latched
+    if (auto* tm = proc.apvts.getParameter (cb::pid::trackMode)) tm->setValueNotifyingHost (1.0f);
+    editor->showDialScreen (VocalEraEditor::kEq, false);
+    settle (5);
+    ok &= write (*editor, "vocal-era-gui-track.png", 1.0f);
+    if (auto* tm = proc.apvts.getParameter (cb::pid::trackMode)) tm->setValueNotifyingHost (0.0f);
 
     editor->showDialScreen (VocalEraEditor::kEq, false);
     editor->setAdvancedVisible (true);

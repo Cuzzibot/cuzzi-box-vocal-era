@@ -10,8 +10,10 @@ DAW is Fender Studio Pro. C++ / JUCE 9, CMake.
 "car radio v2" chrome GUI with screen modes (boot, clickable 8-band EQ,
 meters, section details, TUNE with live pitch trace), era presets, VST3
 (Linux verified), CI for macOS AU/VST3 and Windows VST3.
-Auto Key with ranked candidate chips, a tuning-reference (REF) control and a
-reverb low cut. **Next:** tune voicing by ear. Offline listening-test renders live in `docs/audio-tests/`.
+Auto Key with ranked candidate chips, a tuning-reference (REF) control, a
+reverb low cut, a low-latency TRACK mode for recording through the plug-in,
+and auto-ducking with a RELEASE control and GR meters on the echo/reverb
+returns. **Next:** see the roadmap in `docs/ROADMAP.md`. Offline listening-test renders live in `docs/audio-tests/`.
 
 ### The panel
 * **6 big knobs:** MIC (steps through the 6 mic models), DRIVE, SMOOTH |
@@ -39,6 +41,18 @@ reverb low cut. **Next:** tune voicing by ear. Offline listening-test renders li
   relative to it so a detuned take stays in tune with itself) or MANUAL (drag
   the cents box, -50..+50 c, double-click = 0). AUTO needs a few seconds of
   sustained singing to settle.
+* **TRACK key** (bottom right, latching): low-latency mode for recording
+  through the plug-in. Reported latency drops from 774 samples (16.1 ms) to
+  236 samples (4.9 ms) at 48 kHz. TUNE switches to a short-window single-tap
+  variant (notes below ~105 Hz pass uncorrected in TRACK), DRIVE uses 2x
+  instead of 8x oversampling. Echo/reverb and all dynamics are unchanged
+  (none of them use lookahead). Switching is faded (~5 ms) and the new
+  latency is reported to the host. Release the key for full MIX quality.
+* **Auto-duck:** the echo and reverb returns dip while you sing and bloom back
+  in the gaps (keyed from the plug-in's own dry vocal, no lookahead, no
+  latency). DUCK amount per return (ECHO and SPACE screens, default 35%),
+  RELEASE (40-2000 ms, ~95% recovered after the set time) and VERB/ECHO GR
+  meters on the SPACE screen.
 * **SPACE detail:** LOW CUT (20-500 Hz) high-passes the plate/spring return
   (default 120 Hz, the previous fixed value; the spring keeps its own 180 Hz HP).
 * **UI sounds:** detent ticks, key clunks, warm-up hum (procedural, only while
@@ -110,7 +124,8 @@ Bright Condenser, Phone. See `Source/dsp/MicModel.h`.
   recomputed every 32 samples from smoothed (log-frequency) values.
 * Latency: 16 ms TUNE look-behind (768 samples @ 48 kHz) + oversampler and
   width latency = 774 samples @ 48 kHz (16.1 ms), constant whether TUNE is on or off,
-  reported via `setLatencySamples`. The dry path for Mix/Bypass is delayed to match, and
+  reported via `setLatencySamples`. TRACK mode: 4.83 ms TUNE + 2x DRIVE
+  oversampler = 236 samples @ 48 kHz (4.9 ms). The dry path for Mix/Bypass is delayed to match, and
   the host-bypass path (`processBlockBypassed`) is delayed too.
 * State: APVTS XML (+ current era) in `get/setStateInformation`.
 * Layouts: mono->mono and stereo->stereo, plus an optional (disabled by
@@ -147,7 +162,10 @@ Linux VST3, pluginval strictness 10 + auval on each).
   chips, same at +46 c with the tuning estimated, C major progression), Tune
   REF (a +46 c detuned melody stays in tune with itself under AUTO and
   MANUAL 46 instead of being shifted ~46 c), Space low cut (80 Hz cut
-  >18 dB at 400 Hz, 2 kHz unchanged), extreme + random parameter fuzz with odd block sizes, all
+  >18 dB at 400 Hz, 2 kHz unchanged), TRACK mode (latency < 5 ms, dry path
+  aligned in both modes, click-free live switching, short-window TUNE lands
+  within ~1 ct at 440 Hz and 110 Hz), auto-duck (wet -10 dB while singing,
+  back within ~1.6 dB in the gaps, RELEASE audibly changes the recovery), extreme + random parameter fuzz with odd block sizes, all
   finite and bounded. About 3% of one core for stereo 48 kHz (Modern Trap).
 
 ## Stubbed / rough in phase 1

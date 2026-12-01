@@ -13,7 +13,7 @@ namespace cb::ui
 //==============================================================================
 // Section detail: the real controls of one stage (opened by clicking a
 // knob's nameplate). Float -> small knob, choice -> combo, bool -> lamp.
-class SectionDetail : public juce::Component
+class SectionDetail : public juce::Component, private juce::Timer
 {
 public:
     SectionDetail (juce::AudioProcessorValueTreeState&, const juce::String& title,
@@ -24,6 +24,10 @@ public:
     void resized() override;
     std::function<void()> onClose;
     void setHint (const juce::String& h) { hint = h; }
+    // small gain-reduction bars next to the title (e.g. the return ducking);
+    // read() returns dB <= 0 since the last call (peak-held by the processor)
+    void addMeter (const juce::String& label, std::function<float()> read);
+    void visibilityChanged() override;
 
 private:
     struct Item
@@ -37,8 +41,11 @@ private:
         std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bAtt;
         juce::Rectangle<int> labelArea;
     };
+    void timerCallback() override;
+    struct Meter { juce::String label; std::function<float()> read; float db = 0.0f; };
     juce::String title, hint;
     std::vector<std::unique_ptr<Item>> items;
+    std::vector<Meter> meters;
     juce::TextButton close { "BACK" };
 };
 

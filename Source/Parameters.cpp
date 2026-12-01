@@ -116,7 +116,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         std::make_unique<APF> (id (pid::toneTilt), "Tone", juce::NormalisableRange<float> (-100.0f, 100.0f, 0.1f), 0.0f, pctAttr()),
         std::make_unique<APF> (id (pid::mix), "Mix", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f, pctAttr()),
         std::make_unique<APF> (id (pid::output), "Output", juce::NormalisableRange<float> (-24.0f, 12.0f, 0.01f), 0.0f, withUnit ("dB")),
-        std::make_unique<APB> (id (pid::bypass), "Bypass", false));
+        std::make_unique<APB> (id (pid::bypass), "Bypass", false),
+        std::make_unique<APB> (id (pid::trackMode), "Track Mode (low latency)", false));
 
     // ---- Advanced: per-stage controls ----------------------------------------
     addGroup ("ride", "Ride",
@@ -172,14 +173,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         std::make_unique<APF> (id (pid::echoLowCut), "Echo Low Cut", skewed (20.0f, 1000.0f, 200.0f, 1.0f), 200.0f, hzAttr()),
         std::make_unique<APF> (id (pid::echoHighCut), "Echo High Cut", skewed (1000.0f, 18000.0f, 4500.0f, 1.0f), 4500.0f, hzAttr()),
         std::make_unique<APF> (id (pid::echoWow), "Echo Wow/Flutter", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 25.0f, pctAttr()),
-        std::make_unique<APF> (id (pid::echoDuck), "Echo Duck", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 40.0f, pctAttr()));
+        std::make_unique<APF> (id (pid::echoDuck), "Echo Duck", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 35.0f, pctAttr()));
 
     addGroup ("space", "Space",
         std::make_unique<APC> (id (pid::spaceType), "Space Type", juce::StringArray { "Plate", "Spring" }, 0),
         std::make_unique<APF> (id (pid::spaceDecay), "Space Decay", skewed (0.2f, 10.0f, 1.8f, 0.01f), 1.8f, withUnit ("s", 2)),
         std::make_unique<APF> (id (pid::spacePreDelay), "Space Pre-Delay", juce::NormalisableRange<float> (0.0f, 200.0f, 0.1f), 20.0f, withUnit ("ms", 0)),
         std::make_unique<APF> (id (pid::spaceDamp), "Space Damping", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 40.0f, pctAttr()),
-        std::make_unique<APF> (id (pid::spaceDuck), "Space Duck", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 30.0f, pctAttr()),
+        std::make_unique<APF> (id (pid::spaceDuck), "Space Duck", juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 35.0f, pctAttr()),
+        std::make_unique<APF> (id (pid::duckRelease), "Duck Release", skewed (40.0f, 2000.0f, 250.0f, 1.0f), 250.0f, withUnit ("ms", 0)),
         std::make_unique<APF> (id (pid::spaceLowCut), "Space Low Cut", skewed (20.0f, 500.0f, 140.0f, 1.0f), 120.0f, hzAttr()));
 
     addGroup ("width", "Width",

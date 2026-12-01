@@ -1,0 +1,69 @@
+# Cuzzi Box Vocal Era: roadmap to a $100-class product
+
+Private project. Nothing here is published, sold or paid for. Cross-platform
+CI builds (`.github/workflows/build.yml`) run **manually only** and are held
+until the roadmap is done and Ike approves.
+
+Status: [x] shipped, [~] partly, [ ] open. Order = value / cost, cheap
+high-impact first.
+
+## Milestone 1 (shipped)
+- [x] TRACK low-latency mode: latching key, 774 -> 236 samples @ 48 kHz
+      (16.1 -> 4.9 ms), reported to the host, faded switch
+- [x] Auto-duck on echo + reverb returns: DUCK per return (default 35%),
+      RELEASE, VERB/ECHO GR meters on the SPACE screen
+- [x] Auto Key chips, Tune REF (A440/AUTO/MANUAL), reverb low cut (earlier)
+
+## Milestone 2: beginner-first (EASY mode default)
+- [ ] EASY view (default): era keys + big plain-language macros (CLEAN, WARM,
+      BIG, SPACE, TUNE) + one ANALYZE / "Make my vocal sound good" button;
+      ADVANCED opens the full controls
+- [ ] Analyze: listen to a section -> input gain staging to a target level,
+      de-ess amount, tune key (Auto Key + REF), era/macro suggestions, space
+      with auto-duck; applied as one undoable step
+- [ ] Automatic input gain staging (target level, slow, freezes in silence)
+- [ ] First-run guide (record, Analyze, pick an era, 3 macros, add space,
+      export), off after first run, state-saved
+- [ ] GUIDE / tutorial toggle: plain-words info line in the VFD on hover,
+      live suggestions from a background analysis (peaking hot, sibilance
+      high, Auto Key result, low-end reverb), messages via atomics
+- [ ] Hover tips + plain labels everywhere
+- [ ] Starter presets by style (Roots Dub, 80s Soul, 90s R&B, 2000s, Modern
+      Trap, "Ike sound"); artist names stay internal style references only
+
+## Milestone 3: core sound upgrades
+- [ ] De-esser v2: sibilance event detector (4-10 kHz vs broadband, adaptive,
+      voicing-aware), split-band dynamic EQ, lookahead in MIX only; FREQ
+      auto/manual, RANGE, SENSITIVITY, WIDE/NARROW, LISTEN, GR meter;
+      S-protect on echo/reverb sends
+- [ ] Smart Tune / AUTO-FIX: monitors residual error, wrong-degree snaps,
+      warble, robotic steps; adjusts speed/humanize/scale within limits with
+      a visible indicator; "listen to this take and fix my tune" button
+- [ ] Tune: breath/consonant handling, smoother retune, less robotic at soft
+      settings; MIDI note input + custom scale editor
+- [ ] Reverb: denser, modulated plate / spring / room
+- [ ] Tape echo: cleaner feedback path, saturation, wow/flutter voicing;
+      THROW key (momentary send, tempo-synced, TAP tempo without host)
+- [ ] Compressor / Tame / Res voicings by ear
+- [ ] Final limiter with true-peak (inter-sample) protection
+- [ ] Clean low-cut + air shelf (exist; voicing pass)
+- [ ] Harmony stack (+3rd/+5th/octave, formant-safe) [cost: high]
+
+## Milestone 4: workflow
+- [ ] Preset browser: factory per era, user save/load, categories, next/prev
+- [ ] A/B compare, undo/redo history
+- [ ] Resizable window, high-DPI
+- [ ] Input/output meters with clip indicator (meter screen exists; add clip)
+- [ ] Per-section bypass; global MIX (exists)
+- [ ] Mono-compatibility check, CPU meter, low-CPU mode
+
+## Milestone 5: stability + release prep
+- [ ] Tests at 44.1/48/96 kHz and varied buffer sizes, state/automation/
+      bypass, silence + denormals, CPU measurement
+- [ ] pluginval 10 on every platform in CI (workflow ready, manual trigger)
+- [ ] Diagnostics / bug-report export
+- [ ] User manual (markdown + PDF), release notes
+- [ ] Installer scaffolding: Inno Setup (Windows), pkgbuild (macOS); not run
+- [ ] License-key / trial design doc (design only)
+- [ ] JUCE commercial licence: required before any paid release; needs
+      Ike's explicit go-ahead (see LICENSE-NOTES.md). Nothing bought.

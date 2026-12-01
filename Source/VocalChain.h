@@ -32,9 +32,9 @@ struct ChainParams
     float drive = 0.25f; int satMode = 0; float satMaxDrive = 24.0f, satBias = 0.3f;
     dsp::ToneParams tone;
     float echo = 0.15f, echoMs = 375.0f, echoFeedback = 0.35f, echoLowCut = 200.0f, echoHighCut = 4500.0f,
-          echoWow = 0.25f, echoDuck = 0.4f;
+          echoWow = 0.25f, echoDuck = 0.35f;
     float space = 0.25f; int spaceType = 0;
-    float spaceDecay = 1.8f, spacePreDelay = 20.0f, spaceDamp = 0.4f, spaceDuck = 0.3f, spaceLowCut = 120.0f;
+    float spaceDecay = 1.8f, spacePreDelay = 20.0f, spaceDamp = 0.4f, spaceDuck = 0.35f, spaceLowCut = 120.0f, duckReleaseMs = 250.0f;
     float width = 0.35f, dblDelay = 12.0f, dblDetune = 9.0f, widthLowCut = 250.0f; int widthMode = 0;
     float mix = 1.0f, outputDb = 0.0f;
     bool bypass = false;
@@ -45,6 +45,7 @@ struct ChainMeters
     float inPeak = 0.0f, outPeak = 0.0f, compGrDb = 0.0f, deessGrDb = 0.0f, resCutDb = 0.0f, rideDb = 0.0f;
     float pitchIn = -1.0f, pitchOut = -1.0f;   // MIDI note numbers, -1 = unvoiced
     float tuneRefCents = 0.0f, tuneAutoRefCents = 0.0f, tuneAutoRefConf = 0.0f;
+    float echoDuckDb = 0.0f, spaceDuckDb = 0.0f; // return gain reduction (<= 0)
 };
 
 // The whole Vocal Era signal path. Order (phase 1):
@@ -58,6 +59,13 @@ public:
     void prepare (double sampleRate, int maxBlockSize, int numChannels);
     void reset();
     int getLatencySamples() const noexcept { return latency; }
+    int getLatencySamples (bool track) const noexcept { return track ? latencyLow : latencyFull; }
+    int getMaxLatencySamples() const noexcept { return std::max (latencyLow, latencyFull); }
+    // TRACK (low-latency) mode: TUNE uses its 4.5 ms variant and DRIVE 2x
+    // oversampling; everything else is already latency-free. Audio thread only,
+    // between blocks (no allocation). The caller fades around the switch.
+    void setTrackMode (bool track) noexcept;
+    bool isTrackMode() const noexcept { return trackMode; }
     int getMaxBlockSize() const noexcept { return maxBlock; }
 
     // numSamples must be <= maxBlockSize (the processor splits larger blocks)
@@ -65,7 +73,8 @@ public:
 
 private:
     double sr = 44100.0;
-    int maxBlock = 512, numCh = 2, latency = 0;
+    int maxBlock = 512, numCh = 2, latency = 0, latencyFull = 0, latencyLow = 0;
+    bool trackMode = false;
 
     dsp::PitchSlot pitch;
     dsp::Rider rider;

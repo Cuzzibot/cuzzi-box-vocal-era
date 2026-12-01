@@ -4,6 +4,7 @@
 //   CuzziRender <in> <out.wav> [--era 0..4|-1] [--tune off|natural|hard]
 //               [--key 0..11] [--scale 0..7] [--start s] [--dur s] [--preroll s]
 //               [--nofx] [--set paramId=value ...] [--dry]
+//   e.g. --set trackMode=1 renders in the low-latency TRACK mode
 #include <juce_audio_utils/juce_audio_utils.h>
 #include "PluginProcessor.h"
 #include "Parameters.h"
@@ -72,7 +73,7 @@ int main (int argc, char** argv)
     else setParam (proc, pid::tuneOn, 0.0f);
     if (nofx) { setParam (proc, pid::echo, 0.0f); setParam (proc, pid::space, 0.0f); setParam (proc, pid::width, 0.0f); }
     for (auto& s : sets) setParam (proc, s.upToFirstOccurrenceOf ("=", false, false), s.fromFirstOccurrenceOf ("=", false, false).getFloatValue());
-    proc.reset();
+    proc.prepareToPlay (sr, block); // re-prepare so TRACK mode (latency) set via --set applies
 
     const int lat = dry ? 0 : proc.getLatencySamples();
     const auto total = preS + outLen + lat;

@@ -45,6 +45,7 @@ VocalEraProcessor::VocalEraProcessor()
     raw.toneTilt = get (pid::toneTilt);
     raw.tuneOn = get (pid::tuneOn); raw.tuneSpeed = get (pid::tuneSpeed); raw.tuneHumanize = get (pid::tuneHumanize);
     raw.tuneRefMode = get (pid::tuneRefMode); raw.tuneRefCents = get (pid::tuneRefCents);
+    raw.trackMode = get (pid::trackMode); raw.duckRelease = get (pid::duckRelease);
 
     bypassParam = apvts.getParameter (pid::bypass);
 
@@ -85,12 +86,14 @@ void VocalEraProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     const int numCh = juce::jlimit (1, 2, getTotalNumOutputChannels());
     const int maxBlock = juce::jmax (32, samplesPerBlock);
+    chain.setTrackMode (getP (raw.trackMode) > 0.5f);
     chain.prepare (sampleRate, maxBlock, numCh);
+    modeFade = 0;
     setLatencySamples (chain.getLatencySamples());
 
     uiSounds.prepare (sampleRate);
     keyDetector.prepare (sampleRate);
-    bypassDelay.setSize (2, chain.getLatencySamples() + 1, false, true, false);
+    bypassDelay.setSize (2, chain.getMaxLatencySamples() + 1, false, true, false);
     bypassDelay.clear();
     bypassWritePos = 0;
     updateParams();
@@ -181,6 +184,7 @@ void VocalEraProcessor::updateParams() noexcept
     p.spacePreDelay = getP (raw.spacePreDelay);
     p.spaceDamp = getP (raw.spaceDamp) * 0.01f;
     p.spaceDuck = getP (raw.spaceDuck) * 0.01f;
+    p.duckReleaseMs = getP (raw.duckRelease);
     p.spaceLowCut = getP (raw.spaceLowCut);
 
     p.width = getP (raw.width) * 0.01f;
@@ -239,6 +243,8 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
         chain.process (sub, nc, len, params, m);
     }
 
+    applyTrackModeSwitch (ch, nc, total);
+
     // UI sounds: only while the transport is stopped (never on a playing/recording mix)
     if (uiSoundsEnabled.load() && ! meters.hostPlaying.load())
         uiSounds.render (ch, nc, total);
@@ -258,6 +264,37 @@ void VocalEraProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mi
     meters.tuneRefCents.store (m.tuneRefCents);
     meters.tuneAutoRefCents.store (m.tuneAutoRefCents);
     meters.tuneAutoRefConf.store (m.tuneAutoRefConf);
+    auto holdMin = [] (std::atomic<float>& a, float v) { if (v < a.load()) a.store (v); };
+    holdMin (meters.echoDuckDb, m.echoDuckDb);
+    holdMin (meters.spaceDuckDb, m.spaceDuckDb);
+}
+
+// TRACK (low latency) <-> MIX switch. The block that sees the change is faded
+// out in the old mode, then the chain switches (no allocation) and the new
+// latency is reported to the host; the next block fades back in.
+void VocalEraProcessor::applyTrackModeSwitch (float* const* ch, int nc, int n) noexcept
+{
+    if (modeFade > 0) // fade in after a switch
+    {
+        const int len = juce::jmin (n, modeFade);
+        const int pos = kModeFadeLen - modeFade;
+        for (int i = 0; i < len; ++i)
+        {
+            const float g = (float) (pos + i) / (float) kModeFadeLen;
+            for (int c = 0; c < nc; ++c) ch[c][i] *= g;
+        }
+        modeFade -= len;
+    }
+    const bool want = getP (raw.trackMode) > 0.5f;
+    if (want == chain.isTrackMode()) return;
+    // fade out the tail of this block (still the old mode), then switch
+    const int len = juce::jmin (n, kModeFadeLen);
+    for (int c = 0; c < nc; ++c)
+        for (int i = 0; i < len; ++i)
+            ch[c][n - len + i] *= 1.0f - (float) (i + 1) / (float) len;
+    chain.setTrackMode (want);
+    modeFade = kModeFadeLen;
+    setLatencySamples (chain.getLatencySamples());
 }
 
 void VocalEraProcessor::processBlockBypassed (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)

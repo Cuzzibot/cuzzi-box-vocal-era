@@ -100,6 +100,8 @@ private:
     std::vector<int> bigSection, deckSection;
     juce::OwnedArray<juce::TextButton> eraKeys;
     juce::TextButton tuneKey { "TUNE" }, autoKey { "AUTO KEY" };
+    juce::TextButton trackKey { "TRACK" };   // latching: low-latency TRACK mode
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> trackAttachment;
     cb::ui::JewelButton powerLamp;
     cb::ui::SpeakerButton soundButton;
     cb::ui::AdvancedPanel advanced;

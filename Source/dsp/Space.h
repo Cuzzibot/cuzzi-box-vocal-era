@@ -74,8 +74,9 @@ public:
 
     void process (const float* const* in, int numCh, int n, const float* key, float* const* out,
                   float amount01, int type, float decaySec, float preDelayMs, float damp01, float duck01,
-                  float lowCut = 120.0f) noexcept
+                  float lowCut = 120.0f, float duckReleaseMs = 250.0f) noexcept
     {
+        duck.setRelease (duckReleaseMs);
         // return low-cut (the reverb is linear, so cutting its input = cutting its return)
         lowCut = std::clamp (lowCut, 20.0f, 500.0f);
         if (std::abs (lowCut - lowCutHz) > 0.25f)
@@ -201,6 +202,9 @@ private:
     std::array<float, 2> springDamp {};
     std::array<Biquad, 2> inBand, springBand;
     DuckGain duck;
+public:
+    float takeDuckDb() noexcept { return duck.takeMinDb(); }
+private:
     float lowCutHz = 120.0f;
     juce::SmoothedValue<float> levelSm;
 };
